@@ -1,0 +1,8 @@
+target/
+.idea/
+*.iml
+*.log
+*.exec
+jacoco.exec
+.DS_Store
+Thumbs.db

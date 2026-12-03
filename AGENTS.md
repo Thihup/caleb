@@ -1,0 +1,109 @@
+# AGENTS.md — Jakarta Enterprise Beans Lite (`dev.thihup.ejb`)
+
+This file captures the architecture, invariants, build/test commands, and the full phased roadmap for **Jakarta Beans Lite**, a self-contained, CDI-based implementation of **Jakarta Enterprise Beans 4.0 Lite** (targeting Java 17 and JPMS), designed to be dropped into any Jakarta Servlet + CDI container (or Weld SE).
+
+---
+
+## 1. Architecture & Module Boundaries
+
+| Module | Artifact ID | JPMS Module Name | Responsibility |
+| :--- | :--- | :--- | :--- |
+| `dev.thihup.ejb.spi` | `dev.thihup.ejb.spi` | `dev.thihup.ejb.spi` | Pluggable SPIs (`TransactionProvider`, `SecurityContextProvider`, `TimerStoreProvider`, `NamingProvider`, `AsyncExecutorProvider`, `DeploymentDescriptorProvider`) + priority-ordered `SpiLoader`. |
+| `dev.thihup.ejb.core` | `dev.thihup.ejb.core` | `dev.thihup.ejb.core` | CDI `Extension` (`EjbLiteExtension`), metadata scanner, invocation context/SessionContext, concurrency/TX/async/security interceptors, and self-contained default SPI providers. |
+| `dev.thihup.ejb.servlet` | `dev.thihup.ejb.servlet` | `dev.thihup.ejb.servlet` | Optional minimal bridge (`ServletEjbBridgeListener`) ONLY for what leaks across Servlet <-> EJB boundaries: HTTP request caller `Principal` / `isCallerInRole`, and `WEB-INF/ejb-jar.xml` discovery. |
+| `dev.thihup.ejb.tests` | `dev.thihup.ejb.tests` | *(tests)* | JUnit 5 tests executed against **Weld SE** in **both** `--module-path` (`default-test`) and `--class-path` (`class-path`) modes. |
+| `dev.thihup.ejb.tck` | `dev.thihup.ejb.tck` | *(tests, `-Ptck`)* | EJB 4.0 Lite TCK verification harness & signature checks. Excluded from Maven Central deploy. |
+
+### Key Design Principles
+1. **CDI-first Runtime:** Rather than reimplementing proxying, DI, `@PostConstruct`/`@PreDestroy`, or `@Interceptor` binding, EJB Lite beans are registered and adapted as CDI beans via `EjbLiteExtension`.
+2. **Official API Artifact:** Uses `jakarta.ejb:jakarta.ejb-api:4.0.1` directly (not a forked API JAR).
+3. **Self-Contained & Extensible via SPI:** Default in-memory/ThreadLocal providers ship in `dev.thihup.ejb.core`. Containers or future modules (e.g., an optional Narayana JTA adapter or EJB 4.0 Full persistent timer store) override them cleanly via `ServiceLoader` (`priority()`).
+4. **Servlet Scope Boundary:** CDI already handles request/session/application scopes inside Servlet containers. `dev.thihup.ejb.servlet` intentionally touches **only** `HttpServletRequest` security context (`getUserPrincipal` / `isUserInRole`) and `WEB-INF/ejb-jar.xml`.
+5. **Dual JPMS + Classpath Compatibility:** Every `provides` / `uses` in `module-info.java` MUST also have its matching `META-INF/services/<Interface>` file in `src/main/resources`.
+
+---
+
+## 2. Build, Test, Coverage & Release Commands
+
+> **Windows PowerShell note:** Use `;` instead of `&&` when chaining commands.
+
+- **Build & Test (module-path + class-path):**
+  ```powershell
+  mvn --no-transfer-progress clean verify
+  ```
+  *(On pre-release JDKs such as JDK 26+ if preview/unsafe flags are needed: `-Dsurefire.extraArgLine=--enable-preview`)*
+- **JaCoCo Coverage Report:**
+  ```powershell
+  mvn --no-transfer-progress test -Pcoverage ; mvn jacoco:report@report -Pcoverage -pl dev.thihup.ejb.spi,dev.thihup.ejb.core,dev.thihup.ejb.servlet
+  ```
+- **TCK Profile:**
+  ```powershell
+  mvn --no-transfer-progress verify -Ptck
+  ```
+- **Maven Central Dry-Run:**
+  ```powershell
+  mvn --no-transfer-progress --batch-mode verify -P release
+  ```
+
+---
+
+## 3. Jakarta Enterprise Beans 4.0 Lite → 4.1 Lite Roadmap
+
+Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/specifications/enterprise-beans/4.0/jakarta-enterprise-beans-spec-core-4.0.html) (Chapter 22: EJB Lite).
+
+### Phase 1: Foundation, CDI Discovery, Singletons & Concurrency *(Implemented in Bootstrap)*
+- [x] Multi-module Maven build, Java 17 release target, `-Xlint:all -Werror`, JPMS `module-info.java` + `META-INF/services`.
+- [x] SPI layer (`TransactionProvider`, `SecurityContextProvider`, `TimerStoreProvider`, `NamingProvider`, `AsyncExecutorProvider`, `DeploymentDescriptorProvider`, `SpiLoader`).
+- [x] `EjbLiteExtension`: detects `@Stateless`, `@Stateful`, `@Singleton`; assigns CDI scopes (`@Singleton` -> `@ApplicationScoped`, `@Stateless`/`@Stateful` -> `@Dependent`); adds `@EjbManaged`; rejects `@Remote` in Lite mode.
+- [x] `@Startup` + `@DependsOn` topological ordering and circular dependency detection (`DeploymentException`) in `AfterDeploymentValidation`.
+- [x] Container-Managed Concurrency for `@Singleton` (`@ConcurrencyManagement(CONTAINER)`, `@Lock(READ|WRITE)`, `@AccessTimeout(0|>0|-1)` -> `ConcurrentAccessException` / `ConcurrentAccessTimeoutException`) in `EjbConcurrencyInterceptor`.
+- [x] `SessionContext` / `EJBContext` CDI producer (`getCallerPrincipal`, `isCallerInRole`, `getRollbackOnly`, `setRollbackOnly`, `lookup`, `getBusinessObject`, `getInvokedBusinessInterface`, `wasCancelCalled` stub).
+- [x] Servlet thin bridge (`ServletEjbBridgeListener`, `ServletSecurityContextProvider`, `WebInfDescriptorProvider`).
+
+### Phase 2: `@Stateful` Lifecycle & Concurrency (Spec Chapters 4.3, 4.6, 4.7)
+- [ ] Passivation callbacks (`@PrePassivate`, `@PostActivate`) and serialization contract validation (`passivationCapable`).
+- [ ] `@Remove(retainIfException = false|true)` interceptor behavior to destroy stateful CDI instances upon normal completion (or when `retainIfException=false` on exception).
+- [ ] `@StatefulTimeout` tracking and idle eviction (`NoSuchEJBException` when expired or removed).
+- [ ] Per-instance serialized access for `@Stateful` with `@AccessTimeout` (throw `ConcurrentAccessException` or `ConcurrentAccessTimeoutException`).
+- [ ] `jakarta.ejb.SessionSynchronization` (`afterBegin`, `beforeCompletion`, `afterCompletion`) integration with `TransactionSynchronizationRegistry`.
+
+### Phase 3: Views, `@EJB` Injection & JNDI Namespaces (Spec Chapters 4.9, 16.5)
+- [ ] Business interface discovery (`@Local`, `implements` rules per Spec 4.9.7, `@LocalBean` no-interface view).
+- [ ] CDI bean typing & proxy disambiguation when a bean exposes `@Local` interfaces vs no-interface view (`getBusinessObject(Class<T>)`, `getInvokedBusinessInterface()`).
+- [ ] `@EJB` injection point support (`beanName`, `beanInterface`, `lookup`, `mappedName`), including `NoSuchEJBException` / ambiguity checks.
+- [ ] Standard JNDI names registered via `NamingProvider`: `java:global/...`, `java:app/...`, `java:module/...`, `java:comp/EJBContext`, `java:comp/UserTransaction`, `java:comp/env/...`.
+
+### Phase 4: Transactions — CMT & BMT (Spec Chapter 13)
+- [ ] `EjbTransactionInterceptor`: `@TransactionManagement(CONTAINER | BEAN)` and `@TransactionAttribute(REQUIRED | REQUIRES_NEW | MANDATORY | SUPPORTS | NOT_SUPPORTED | NEVER)` at class and method level.
+- [ ] `@Stateless` / `@Singleton` / `@Stateful` exception classification:
+  - System exceptions (`RuntimeException`/`RemoteException` unless annotated `@ApplicationException`) -> log, mark TX rollback-only, discard bean instance, wrap in `EJBException`.
+  - Application exceptions (checked or `@ApplicationException(rollback=...)`) -> honor `rollback` attribute, preserve bean instance.
+- [ ] BMT (`TransactionManagementType.BEAN`) enforcement: forbid `UserTransaction` inside CMT (`IllegalStateException`), validate stateless/singleton BMT TX completion before method exit, allow stateful BMT TX across calls.
+- [ ] Optional `dev.thihup.ejb.jta.narayana` adapter module implementing `TransactionProvider` for real XA/JTA production deployments.
+
+### Phase 5: Local `@Asynchronous` Invocations (Spec Section 4.5)
+- [ ] `EjbAsyncInterceptor`: intercept `@Asynchronous` methods returning `void` or `Future<V>` (`AsyncResult<V>`).
+- [ ] Execute on `AsyncExecutorProvider`, propagate security caller identity (`SecurityContextProvider`), do **not** propagate caller transaction, activate synthetic CDI `RequestScoped` context during execution (via Weld/CDI `RequestContextController`).
+- [ ] Propagate `Future.cancel(mayInterruptIfRunning)` to `SessionContext.wasCancelCalled()`.
+
+### Phase 6: Non-Persistent Timer Service (Spec Chapter 18)
+- [ ] `TimerService` & `Timer` & `TimerHandle` implementation backed by `TimerStoreProvider` (non-persistent only in EJB Lite; `isPersistent() == false`, reject persistent timer creation with `EJBException` / `IllegalStateException` per Lite rules).
+- [ ] `@Timeout` callback discovery and invocation (`Timer` optional parameter), `@Schedule` / `@Schedules` automatic calendar-based timer registration during startup.
+- [ ] Full `ScheduleExpression` parser/evaluator (ranges, lists, increments, day-of-week, `Last`, `1st Mon`, timezone).
+- [ ] Transaction-aware timer creation/cancellation (`TransactionSynchronization`) and automatic `@Timeout` TX semantics (`REQUIRED` / `REQUIRES_NEW` / `NOT_SUPPORTED`).
+
+### Phase 7: Security, EJB Interceptors & Deployment Descriptor `ejb-jar.xml` (Spec Chapters 12, 17, 19)
+- [ ] `EjbSecurityInterceptor`: `@RolesAllowed`, `@PermitAll`, `@DenyAll`, `@DeclareRoles`, `@RunAs` (using `SecurityContextProvider.pushRunAs`).
+- [ ] Interceptor ordering & `@AroundTimeout`, `@ExcludeClassInterceptors`, `@ExcludeDefaultInterceptors`.
+- [ ] XML StAX/DOM parser for `META-INF/ejb-jar.xml` and `WEB-INF/ejb-jar.xml` (via `DeploymentDescriptorProvider`) overriding/augmenting annotations (`assembly-descriptor`, `container-transaction`, `method-permission`, `exclude-list`, `application-exception`, `interceptor-binding`).
+
+### Phase 8: EJB 4.0 Lite TCK Certification & EJB 4.1 Upgrade
+- [ ] Integrate official Jakarta Enterprise Beans 4.0 TCK (`ejb30`/`ejb32` Lite subset) in `dev.thihup.ejb.tck` and resolve all spec edge cases.
+- [ ] Create EJB 4.1 Lite milestone/branch (upgrade to `jakarta.ejb:jakarta.ejb-api:4.1.x`, CDI 4.1, remove any remaining `SecurityManager` wording/assumptions, target Java 17/21 baseline per Jakarta EE 12).
+
+---
+
+## 4. Coding Rules & Invariants
+- **Strict Compiler Checks:** Parent POM enforces `-Xlint:all -Werror` on `--release 17`. Never leave unused imports, raw types, or unchecked warnings.
+- **No Reflection Leakage:** Prefer CDI metadata (`AnnotatedType`, `BeanManager`), `MethodHandles`, or `ServiceLoader`.
+- **Clean Cleanup:** Any `ThreadLocal` (`EjbInvocationContext`, `ThreadLocalSecurityContextProvider`, `ServletEjbBridgeListener`) MUST use `try/finally` removal to guarantee zero leaks across pooled Servlet/executor threads.

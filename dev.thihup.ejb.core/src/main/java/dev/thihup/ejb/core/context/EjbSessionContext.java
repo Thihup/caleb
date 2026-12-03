@@ -1,0 +1,177 @@
+package dev.thihup.ejb.core.context;
+
+import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
+import dev.thihup.ejb.spi.NamingProvider;
+import dev.thihup.ejb.spi.SecurityContextProvider;
+import dev.thihup.ejb.spi.TransactionProvider;
+import jakarta.ejb.EJBHome;
+import jakarta.ejb.EJBLocalHome;
+import jakarta.ejb.EJBLocalObject;
+import jakarta.ejb.EJBObject;
+import jakarta.ejb.SessionContext;
+import jakarta.ejb.TimerService;
+import jakarta.ejb.TransactionManagementType;
+import jakarta.enterprise.inject.spi.Bean;
+import jakarta.enterprise.inject.spi.BeanManager;
+import jakarta.transaction.Status;
+import jakarta.transaction.SystemException;
+import jakarta.transaction.UserTransaction;
+
+import javax.naming.NamingException;
+import java.security.Principal;
+import java.util.Collections;
+import java.util.Map;
+
+/**
+ * {@link SessionContext} (and {@link jakarta.ejb.EJBContext}) implementation backed by the
+ * configured SPI providers and {@link EjbInvocationContext}.
+ */
+public class EjbSessionContext implements SessionContext {
+
+    private final TransactionProvider transactionProvider;
+    private final SecurityContextProvider securityContextProvider;
+    private final NamingProvider namingProvider;
+    private final BeanManager beanManager;
+
+    public EjbSessionContext(TransactionProvider transactionProvider,
+                             SecurityContextProvider securityContextProvider,
+                             NamingProvider namingProvider,
+                             BeanManager beanManager) {
+        this.transactionProvider = transactionProvider;
+        this.securityContextProvider = securityContextProvider;
+        this.namingProvider = namingProvider;
+        this.beanManager = beanManager;
+    }
+
+    @Override
+    public EJBHome getEJBHome() throws IllegalStateException {
+        throw new IllegalStateException("EJB 2.x EJBHome is not supported in Jakarta Enterprise Beans Lite");
+    }
+
+    @Override
+    public EJBLocalHome getEJBLocalHome() throws IllegalStateException {
+        throw new IllegalStateException("EJB 2.x EJBLocalHome is not supported in Jakarta Enterprise Beans Lite");
+    }
+
+    @Override
+    public EJBLocalObject getEJBLocalObject() throws IllegalStateException {
+        throw new IllegalStateException("EJB 2.x EJBLocalObject is not supported in Jakarta Enterprise Beans Lite");
+    }
+
+    @Override
+    public EJBObject getEJBObject() throws IllegalStateException {
+        throw new IllegalStateException("EJB 2.x EJBObject is not supported in Jakarta Enterprise Beans Lite");
+    }
+
+    @Override
+    public Principal getCallerPrincipal() throws IllegalStateException {
+        return securityContextProvider.getCallerPrincipal();
+    }
+
+    @Override
+    public boolean isCallerInRole(String roleName) throws IllegalStateException {
+        return securityContextProvider.isCallerInRole(roleName);
+    }
+
+    @Override
+    public UserTransaction getUserTransaction() throws IllegalStateException {
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame != null && frame.descriptor().transactionManagement() == TransactionManagementType.CONTAINER) {
+            throw new IllegalStateException("getUserTransaction() is only allowed for Bean-Managed Transactions (BMT)");
+        }
+        return transactionProvider.getUserTransaction();
+    }
+
+    @Override
+    public void setRollbackOnly() throws IllegalStateException {
+        ensureContainerManagedTransaction("setRollbackOnly()");
+        try {
+            transactionProvider.getTransactionManager().setRollbackOnly();
+        } catch (SystemException ex) {
+            throw new IllegalStateException("Failed to mark transaction for rollback only", ex);
+        }
+    }
+
+    @Override
+    public boolean getRollbackOnly() throws IllegalStateException {
+        ensureContainerManagedTransaction("getRollbackOnly()");
+        try {
+            int status = transactionProvider.getTransactionManager().getStatus();
+            if (status == Status.STATUS_NO_TRANSACTION) {
+                throw new IllegalStateException("No active transaction for getRollbackOnly()");
+            }
+            return status == Status.STATUS_MARKED_ROLLBACK;
+        } catch (SystemException ex) {
+            throw new IllegalStateException("Failed to inspect transaction status", ex);
+        }
+    }
+
+    private void ensureContainerManagedTransaction(String methodName) {
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame != null && frame.descriptor().transactionManagement() == TransactionManagementType.BEAN) {
+            throw new IllegalStateException(methodName + " is not allowed for Bean-Managed Transactions (BMT)");
+        }
+    }
+
+    @Override
+    public TimerService getTimerService() throws IllegalStateException {
+        throw new IllegalStateException("TimerService is scheduled for Phase 6 of Jakarta Beans Lite");
+    }
+
+    @Override
+    public Object lookup(String name) throws IllegalArgumentException {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("Lookup name must not be null or blank");
+        }
+        try {
+            return namingProvider.lookup(name);
+        } catch (NamingException ex) {
+            throw new IllegalArgumentException("JNDI lookup failed for name: " + name, ex);
+        }
+    }
+
+    @Override
+    public Map<String, Object> getContextData() {
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        return frame != null ? frame.contextData() : Collections.emptyMap();
+    }
+
+    @Override
+    public <T> T getBusinessObject(Class<T> businessInterface) throws IllegalStateException {
+        if (businessInterface == null) {
+            throw new IllegalStateException("businessInterface must not be null");
+        }
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame == null) {
+            throw new IllegalStateException("No active EJB invocation on current thread");
+        }
+        EjbBeanDescriptor descriptor = frame.descriptor();
+        boolean validView = (descriptor.noInterfaceView() && businessInterface.isAssignableFrom(descriptor.beanClass()))
+                || descriptor.localInterfaces().contains(businessInterface);
+        if (!validView) {
+            throw new IllegalStateException("Class " + businessInterface.getName()
+                    + " is not a business view of EJB " + descriptor.ejbName());
+        }
+        Bean<?> bean = beanManager.resolve(beanManager.getBeans(descriptor.beanClass()));
+        Object reference = beanManager.getReference(bean, businessInterface, beanManager.createCreationalContext(bean));
+        return businessInterface.cast(reference);
+    }
+
+    @Override
+    public Class<?> getInvokedBusinessInterface() throws IllegalStateException {
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame == null || frame.invokedBusinessInterface() == null) {
+            throw new IllegalStateException("No active EJB invocation on current thread");
+        }
+        return frame.invokedBusinessInterface();
+    }
+
+    @Override
+    public boolean wasCancelCalled() throws IllegalStateException {
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame == null) {
+            throw new IllegalStateException("No active EJB invocation on current thread");
+        }
+        return frame.cancelCalled().get();
+    }
+}

@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>dev.thihup.ejb</groupId>
+        <artifactId>jakarta-beans-lite-parent</artifactId>
+        <version>4.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>dev.thihup.ejb.tck</artifactId>
+    <name>Jakarta Beans Lite TCK Harness</name>
+    <description>Jakarta Enterprise Beans 4.0 Lite TCK verification harness (activated with -Ptck)</description>
+
+    <properties>
+        <maven.deploy.skip>true</maven.deploy.skip>
+        <tck.version>4.0.1</tck.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>dev.thihup.ejb</groupId>
+            <artifactId>dev.thihup.ejb.core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>dev.thihup.ejb</groupId>
+            <artifactId>dev.thihup.ejb.servlet</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jboss.weld.se</groupId>
+            <artifactId>weld-se-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.tck</groupId>
+            <artifactId>sigtest-maven-plugin</artifactId>
+            <version>2.3</version>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <!--
+      NOTE: To run the official Jakarta Enterprise Beans 4.0 Lite TCK subset:
+      Download the Jakarta EE 10 / Enterprise Beans 4.0 TCK bundle from:
+        https://jakarta.ee/specifications/enterprise-beans/4.0/
+        (e.g. https://download.eclipse.org/ee4j/jakartaee10/promoted/eftl/jakarta-enterprise-beans-tck-4.0.x.zip)
+      Configure the EJB Lite subset (ejb30/lite & ejb32/lite) against an embedded Servlet+CDI container
+      (such as Piranha Embedded + Weld + dev.thihup.ejb.core + dev.thihup.ejb.servlet) or Arquillian Weld SE.
+    -->
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <compilerArgs>
+                        <arg>-Xlint:none</arg>
+                    </compilerArgs>
+                </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <includes>
+                        <include>**/*IT.java</include>
+                    </includes>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>
