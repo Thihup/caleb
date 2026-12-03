@@ -1,6 +1,10 @@
 package dev.thihup.ejb.core.metadata;
 
+import jakarta.annotation.PreDestroy;
 import jakarta.ejb.AccessTimeout;
+import jakarta.ejb.AfterBegin;
+import jakarta.ejb.AfterCompletion;
+import jakarta.ejb.BeforeCompletion;
 import jakarta.ejb.ConcurrencyManagement;
 import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.DependsOn;
@@ -9,10 +13,14 @@ import jakarta.ejb.Local;
 import jakarta.ejb.LocalBean;
 import jakarta.ejb.Lock;
 import jakarta.ejb.LockType;
+import jakarta.ejb.PostActivate;
+import jakarta.ejb.PrePassivate;
 import jakarta.ejb.Remote;
+import jakarta.ejb.SessionSynchronization;
 import jakarta.ejb.Singleton;
 import jakarta.ejb.Startup;
 import jakarta.ejb.Stateful;
+import jakarta.ejb.StatefulTimeout;
 import jakarta.ejb.Stateless;
 import jakarta.ejb.TransactionAttribute;
 import jakarta.ejb.TransactionAttributeType;
@@ -21,6 +29,8 @@ import jakarta.ejb.TransactionManagementType;
 
 import java.io.Externalizable;
 import java.io.Serializable;
+import java.lang.annotation.Annotation;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -90,6 +100,11 @@ public final class EjbMetadataScanner {
         List<Class<?>> localInterfaces = discoverLocalInterfaces(beanClass);
         boolean noInterfaceView = beanClass.isAnnotationPresent(LocalBean.class) || localInterfaces.isEmpty();
 
+        EjbBeanDescriptor.StatefulMetadata statefulMetadata = null;
+        if (type == SessionBeanType.STATEFUL) {
+            statefulMetadata = scanStatefulMetadata(beanClass, stateful, tmType);
+        }
+
         return Optional.of(new EjbBeanDescriptor(
                 beanClass,
                 ejbName,
@@ -103,8 +118,96 @@ public final class EjbMetadataScanner {
                 tmType,
                 defaultTa,
                 List.copyOf(localInterfaces),
-                noInterfaceView
+                noInterfaceView,
+                statefulMetadata
         ));
+    }
+
+    private static EjbBeanDescriptor.StatefulMetadata scanStatefulMetadata(
+            Class<?> beanClass,
+            Stateful statefulAnn,
+            TransactionManagementType tmType) {
+        StatefulTimeout stTimeout = beanClass.getAnnotation(StatefulTimeout.class);
+        long timeoutNanos = -1L;
+        if (stTimeout != null) {
+            long value = stTimeout.value();
+            if (value == 0) {
+                timeoutNanos = 0L;
+            } else if (value > 0) {
+                timeoutNanos = stTimeout.unit().toNanos(value);
+            }
+        }
+
+        List<Method> prePassivate = findAnnotatedMethods(beanClass, PrePassivate.class);
+        List<Method> postActivate = findAnnotatedMethods(beanClass, PostActivate.class);
+        List<Method> preDestroy = findAnnotatedMethods(beanClass, PreDestroy.class);
+
+        boolean implementsSync = SessionSynchronization.class.isAssignableFrom(beanClass);
+        Method afterBegin = findSingleSyncMethod(beanClass, AfterBegin.class, 0);
+        Method beforeCompletion = findSingleSyncMethod(beanClass, BeforeCompletion.class, 0);
+        Method afterCompletion = findSingleSyncMethod(beanClass, AfterCompletion.class, 1);
+
+        if (afterCompletion != null) {
+            Class<?> paramType = afterCompletion.getParameterTypes()[0];
+            if (paramType != boolean.class && paramType != Boolean.class) {
+                throw new EJBException("@AfterCompletion method " + afterCompletion.getName()
+                        + " on " + beanClass.getName() + " must accept a single boolean parameter");
+            }
+        }
+
+        EjbBeanDescriptor.StatefulMetadata metadata = new EjbBeanDescriptor.StatefulMetadata(
+                statefulAnn.passivationCapable(),
+                timeoutNanos,
+                List.copyOf(prePassivate),
+                List.copyOf(postActivate),
+                List.copyOf(preDestroy),
+                implementsSync,
+                afterBegin,
+                beforeCompletion,
+                afterCompletion
+        );
+
+        if (tmType == TransactionManagementType.BEAN && metadata.hasSessionSynchronization()) {
+            throw new EJBException("Bean-Managed Transaction (BMT) @Stateful bean " + beanClass.getName()
+                    + " cannot implement SessionSynchronization or declare @AfterBegin/@BeforeCompletion/@AfterCompletion");
+        }
+
+        return metadata;
+    }
+
+    private static List<Method> findAnnotatedMethods(Class<?> beanClass, Class<? extends Annotation> annotation) {
+        List<Class<?>> hierarchy = new ArrayList<>();
+        for (Class<?> current = beanClass; current != null && current != Object.class; current = current.getSuperclass()) {
+            hierarchy.add(0, current);
+        }
+        List<Method> found = new ArrayList<>();
+        for (Class<?> current : hierarchy) {
+            for (Method method : current.getDeclaredMethods()) {
+                if (method.isAnnotationPresent(annotation)) {
+                    found.add(method);
+                }
+            }
+        }
+        return found;
+    }
+
+    private static Method findSingleSyncMethod(Class<?> beanClass,
+                                               Class<? extends Annotation> annotation,
+                                               int expectedParamCount) {
+        List<Method> methods = findAnnotatedMethods(beanClass, annotation);
+        if (methods.size() > 1) {
+            throw new EJBException("Multiple @" + annotation.getSimpleName()
+                    + " methods declared on @Stateful bean " + beanClass.getName());
+        }
+        if (methods.isEmpty()) {
+            return null;
+        }
+        Method method = methods.get(0);
+        if (method.getParameterCount() != expectedParamCount) {
+            throw new EJBException("@" + annotation.getSimpleName() + " method " + method.getName()
+                    + " on " + beanClass.getName() + " must declare " + expectedParamCount + " parameter(s)");
+        }
+        return method;
     }
 
     private static void validateLiteConstraints(Class<?> beanClass) {

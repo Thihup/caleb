@@ -69,11 +69,17 @@ public class LocalTransactionProvider implements TransactionProvider {
             if (status != Status.STATUS_ACTIVE) {
                 throw new IllegalStateException("Transaction is not active: status=" + status);
             }
-            for (Synchronization sync : syncs) {
-                sync.beforeCompletion();
-            }
-            for (Synchronization sync : interposedSyncs) {
-                sync.beforeCompletion();
+            try {
+                for (Synchronization sync : syncs) {
+                    sync.beforeCompletion();
+                }
+                for (Synchronization sync : interposedSyncs) {
+                    sync.beforeCompletion();
+                }
+            } catch (RuntimeException ex) {
+                setRollbackOnly();
+                rollback();
+                throw ex;
             }
             if (status == Status.STATUS_MARKED_ROLLBACK) {
                 rollback();

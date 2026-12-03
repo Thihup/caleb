@@ -1,11 +1,13 @@
 package dev.thihup.ejb.core.metadata;
 
+import jakarta.ejb.ApplicationException;
 import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.LockType;
 import jakarta.ejb.TransactionAttributeType;
 import jakarta.ejb.TransactionManagementType;
 
 import java.lang.reflect.Method;
+import java.rmi.RemoteException;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -25,8 +27,28 @@ public record EjbBeanDescriptor(
         TransactionManagementType transactionManagement,
         TransactionAttributeType defaultTransactionAttribute,
         List<Class<?>> localInterfaces,
-        boolean noInterfaceView
+        boolean noInterfaceView,
+        StatefulMetadata statefulMetadata
 ) {
+
+    public record StatefulMetadata(
+            boolean passivationCapable,
+            long statefulTimeoutNanos,
+            List<Method> prePassivateMethods,
+            List<Method> postActivateMethods,
+            List<Method> preDestroyMethods,
+            boolean implementsSessionSynchronization,
+            Method afterBeginMethod,
+            Method beforeCompletionMethod,
+            Method afterCompletionMethod
+    ) {
+        public boolean hasSessionSynchronization() {
+            return implementsSessionSynchronization
+                    || afterBeginMethod != null
+                    || beforeCompletionMethod != null
+                    || afterCompletionMethod != null;
+        }
+    }
 
     public LockType resolveLockType(Method method) {
         if (method != null) {
@@ -46,6 +68,28 @@ public record EjbBeanDescriptor(
             }
         }
         return toNanos(defaultAccessTimeout, defaultAccessTimeoutUnit);
+    }
+
+    public boolean isApplicationException(Throwable throwable) {
+        if (throwable == null) {
+            return false;
+        }
+        Class<?> exClass = throwable.getClass();
+        ApplicationException direct = exClass.getAnnotation(ApplicationException.class);
+        if (direct != null) {
+            return true;
+        }
+        for (Class<?> current = exClass.getSuperclass();
+             current != null && Throwable.class.isAssignableFrom(current);
+             current = current.getSuperclass()) {
+            ApplicationException inherited = current.getAnnotation(ApplicationException.class);
+            if (inherited != null && inherited.inherited()) {
+                return true;
+            }
+        }
+        return !(throwable instanceof RuntimeException)
+                && !(throwable instanceof Error)
+                && !(throwable instanceof RemoteException);
     }
 
     private static long toNanos(long value, TimeUnit unit) {

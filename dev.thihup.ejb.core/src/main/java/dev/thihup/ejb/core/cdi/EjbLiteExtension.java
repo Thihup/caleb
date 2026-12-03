@@ -4,6 +4,7 @@ import dev.thihup.ejb.core.context.EjbSessionContext;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.core.metadata.EjbMetadataScanner;
 import dev.thihup.ejb.core.metadata.SessionBeanType;
+import dev.thihup.ejb.core.stateful.StatefulInstanceManager;
 import dev.thihup.ejb.spi.AsyncExecutorProvider;
 import dev.thihup.ejb.spi.NamingProvider;
 import dev.thihup.ejb.spi.SecurityContextProvider;
@@ -52,6 +53,7 @@ public class EjbLiteExtension implements Extension {
     private static final Annotation EJB_MANAGED_LITERAL = new EjbManagedLiteral();
 
     private final EjbRegistry registry = new EjbRegistry();
+    private final StatefulInstanceManager statefulInstanceManager = new StatefulInstanceManager();
     private TransactionProvider transactionProvider;
     private SecurityContextProvider securityContextProvider;
     private NamingProvider namingProvider;
@@ -108,6 +110,18 @@ public class EjbLiteExtension implements Extension {
                 .types(EjbRegistry.class, Object.class)
                 .scope(ApplicationScoped.class)
                 .createWith(ctx -> registry);
+
+        abd.addBean()
+                .beanClass(StatefulInstanceManager.class)
+                .types(StatefulInstanceManager.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> statefulInstanceManager);
+
+        abd.addBean()
+                .beanClass(TransactionProvider.class)
+                .types(TransactionProvider.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> transactionProvider);
 
         SessionContext sessionContext = new EjbSessionContext(
                 transactionProvider, securityContextProvider, namingProvider, beanManager);

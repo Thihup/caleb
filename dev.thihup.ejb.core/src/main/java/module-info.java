@@ -8,6 +8,7 @@ module dev.thihup.ejb.core {
     requires jakarta.inject;
     requires transitive jakarta.transaction;
     requires transitive java.naming;
+    requires java.rmi;
     requires java.xml;
 
     exports dev.thihup.ejb.core.cdi;
@@ -15,10 +16,12 @@ module dev.thihup.ejb.core {
     exports dev.thihup.ejb.core.context;
     exports dev.thihup.ejb.core.interceptor;
     exports dev.thihup.ejb.core.provider;
+    exports dev.thihup.ejb.core.stateful;
 
     opens dev.thihup.ejb.core.cdi;
     opens dev.thihup.ejb.core.context;
     opens dev.thihup.ejb.core.interceptor;
+    opens dev.thihup.ejb.core.stateful;
 
     uses dev.thihup.ejb.spi.TransactionProvider;
     uses dev.thihup.ejb.spi.SecurityContextProvider;

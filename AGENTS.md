@@ -60,12 +60,12 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 - [x] `SessionContext` / `EJBContext` CDI producer (`getCallerPrincipal`, `isCallerInRole`, `getRollbackOnly`, `setRollbackOnly`, `lookup`, `getBusinessObject`, `getInvokedBusinessInterface`, `wasCancelCalled` stub).
 - [x] Servlet thin bridge (`ServletEjbBridgeListener`, `ServletSecurityContextProvider`, `WebInfDescriptorProvider`).
 
-### Phase 2: `@Stateful` Lifecycle & Concurrency (Spec Chapters 4.3, 4.6, 4.7)
-- [ ] Passivation callbacks (`@PrePassivate`, `@PostActivate`) and serialization contract validation (`passivationCapable`).
-- [ ] `@Remove(retainIfException = false|true)` interceptor behavior to destroy stateful CDI instances upon normal completion (or when `retainIfException=false` on exception).
-- [ ] `@StatefulTimeout` tracking and idle eviction (`NoSuchEJBException` when expired or removed).
-- [ ] Per-instance serialized access for `@Stateful` with `@AccessTimeout` (throw `ConcurrentAccessException` or `ConcurrentAccessTimeoutException`).
-- [ ] `jakarta.ejb.SessionSynchronization` (`afterBegin`, `beforeCompletion`, `afterCompletion`) integration with `TransactionSynchronizationRegistry`.
+### Phase 2: `@Stateful` Lifecycle & Concurrency (Spec Chapters 4.3, 4.6, 4.7) *(Implemented)*
+- [x] Passivation callbacks (`@PrePassivate`, `@PostActivate`) and `passivationCapable` metadata/validation via `StatefulInstanceManager`.
+- [x] `@Remove(retainIfException = false|true)` interceptor behavior to destroy stateful instances upon normal completion (or when `retainIfException=false` on application exception, and discard without `@PreDestroy` on system exceptions).
+- [x] `@StatefulTimeout` tracking and idle eviction (`NoSuchEJBException` when expired or removed).
+- [x] Per-instance serialized access for `@Stateful` with `@AccessTimeout` (throw `ConcurrentAccessException` or `ConcurrentAccessTimeoutException`).
+- [x] `jakarta.ejb.SessionSynchronization` (`afterBegin`, `beforeCompletion`, `afterCompletion`) and `@AfterBegin`/`@BeforeCompletion`/`@AfterCompletion` integration with `TransactionSynchronizationRegistry` (and BMT validation).
 
 ### Phase 3: Views, `@EJB` Injection & JNDI Namespaces (Spec Chapters 4.9, 16.5)
 - [ ] Business interface discovery (`@Local`, `implements` rules per Spec 4.9.7, `@LocalBean` no-interface view).

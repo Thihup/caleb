@@ -1,0 +1,74 @@
+package dev.thihup.ejb.core.stateful;
+
+import java.util.concurrent.locks.ReentrantLock;
+
+/**
+ * Per-instance runtime state for an active {@code @Stateful} Enterprise Bean.
+ */
+public class StatefulInstanceState {
+
+    private final ReentrantLock lock = new ReentrantLock();
+    private volatile boolean removed;
+    private volatile boolean preDestroyInvoked;
+    private volatile boolean passivated;
+    private volatile boolean invokedOnce;
+    private volatile long lastAccessNanos;
+    private volatile Object activeTransactionKey;
+
+    public StatefulInstanceState(long initialAccessNanos) {
+        this.lastAccessNanos = initialAccessNanos;
+    }
+
+    public ReentrantLock lock() {
+        return lock;
+    }
+
+    public boolean isRemoved() {
+        return removed;
+    }
+
+    public void markRemoved() {
+        this.removed = true;
+    }
+
+    public boolean markPreDestroyInvoked() {
+        synchronized (this) {
+            if (preDestroyInvoked) {
+                return false;
+            }
+            preDestroyInvoked = true;
+            return true;
+        }
+    }
+
+    public boolean isPassivated() {
+        return passivated;
+    }
+
+    public void setPassivated(boolean passivated) {
+        this.passivated = passivated;
+    }
+
+    public void touch(long nowNanos) {
+        this.lastAccessNanos = nowNanos;
+        this.invokedOnce = true;
+    }
+
+    public boolean isExpired(long timeoutNanos, long nowNanos) {
+        if (timeoutNanos < 0) {
+            return false;
+        }
+        if (timeoutNanos == 0) {
+            return invokedOnce;
+        }
+        return (nowNanos - lastAccessNanos) >= timeoutNanos;
+    }
+
+    public Object getActiveTransactionKey() {
+        return activeTransactionKey;
+    }
+
+    public void setActiveTransactionKey(Object activeTransactionKey) {
+        this.activeTransactionKey = activeTransactionKey;
+    }
+}
