@@ -138,6 +138,7 @@
                         <compilerArgs>
                             <arg>-Xlint:all</arg>
                             <arg>-Werror</arg>
+                            <arg>-proc:none</arg>
                         </compilerArgs>
                     </configuration>
                 </plugin>
