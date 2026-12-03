@@ -8,6 +8,7 @@ import jakarta.ejb.TransactionManagementType;
 
 import java.lang.reflect.Method;
 import java.rmi.RemoteException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
@@ -90,6 +91,27 @@ public record EjbBeanDescriptor(
         return !(throwable instanceof RuntimeException)
                 && !(throwable instanceof Error)
                 && !(throwable instanceof RemoteException);
+    }
+
+    public List<Class<?>> allClientViews() {
+        List<Class<?>> views = new ArrayList<>(localInterfaces.size() + 1);
+        views.addAll(localInterfaces);
+        if (noInterfaceView && !views.contains(beanClass)) {
+            views.add(beanClass);
+        }
+        return List.copyOf(views);
+    }
+
+    public boolean isValidView(Class<?> viewClass) {
+        if (viewClass == null) {
+            return false;
+        }
+        if (noInterfaceView && viewClass.isAssignableFrom(beanClass)
+                && (viewClass == beanClass || viewClass == Object.class || localInterfaces.isEmpty())) {
+            return true;
+        }
+        return localInterfaces.contains(viewClass)
+                || (noInterfaceView && viewClass == beanClass);
     }
 
     private static long toNanos(long value, TimeUnit unit) {

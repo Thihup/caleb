@@ -1,6 +1,7 @@
 package dev.thihup.ejb.core.provider;
 
 import dev.thihup.ejb.spi.NamingProvider;
+import dev.thihup.ejb.spi.NamingReference;
 
 import javax.naming.NameNotFoundException;
 import javax.naming.NamingException;
@@ -43,6 +44,9 @@ public class InMemoryNamingProvider implements NamingProvider {
         }
         if (value == null) {
             throw new NameNotFoundException("Name not bound: " + name);
+        }
+        if (value instanceof NamingReference reference) {
+            return reference.resolve();
         }
         return value;
     }

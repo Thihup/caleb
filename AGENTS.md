@@ -67,11 +67,11 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 - [x] Per-instance serialized access for `@Stateful` with `@AccessTimeout` (throw `ConcurrentAccessException` or `ConcurrentAccessTimeoutException`).
 - [x] `jakarta.ejb.SessionSynchronization` (`afterBegin`, `beforeCompletion`, `afterCompletion`) and `@AfterBegin`/`@BeforeCompletion`/`@AfterCompletion` integration with `TransactionSynchronizationRegistry` (and BMT validation).
 
-### Phase 3: Views, `@EJB` Injection & JNDI Namespaces (Spec Chapters 4.9, 16.5)
-- [ ] Business interface discovery (`@Local`, `implements` rules per Spec 4.9.7, `@LocalBean` no-interface view).
-- [ ] CDI bean typing & proxy disambiguation when a bean exposes `@Local` interfaces vs no-interface view (`getBusinessObject(Class<T>)`, `getInvokedBusinessInterface()`).
-- [ ] `@EJB` injection point support (`beanName`, `beanInterface`, `lookup`, `mappedName`), including `NoSuchEJBException` / ambiguity checks.
-- [ ] Standard JNDI names registered via `NamingProvider`: `java:global/...`, `java:app/...`, `java:module/...`, `java:comp/EJBContext`, `java:comp/UserTransaction`, `java:comp/env/...`.
+### Phase 3: Views, `@EJB` Injection & JNDI Namespaces (Spec Chapters 4.9, 16.5) *(Implemented)*
+- [x] Business interface discovery (`@Local`, `implements` rules per Spec 4.9.7, `@LocalBean` no-interface view).
+- [x] CDI bean typing & `@EjbName` qualifier + `EjbViewProxy` disambiguation when a bean exposes `@Local` interfaces vs no-interface view (`getBusinessObject(Class<T>)`, `getInvokedBusinessInterface()`).
+- [x] `@EJB` and `@Resource` field/setter injection support (`beanName`, `beanInterface`, `lookup`, `SessionContext`, `EJBContext`, `UserTransaction`), including missing/ambiguity checks.
+- [x] Standard JNDI names registered via `NamingProvider` + `NamingReference`: `java:global/...`, `java:app/...`, `java:module/...`, `java:comp/EJBContext`, `java:comp/UserTransaction`, `java:comp/env/...`.
 
 ### Phase 4: Transactions — CMT & BMT (Spec Chapter 13)
 - [ ] `EjbTransactionInterceptor`: `@TransactionManagement(CONTAINER | BEAN)` and `@TransactionAttribute(REQUIRED | REQUIRES_NEW | MANDATORY | SUPPORTS | NOT_SUPPORTED | NEVER)` at class and method level.

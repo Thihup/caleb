@@ -7,6 +7,7 @@ import dev.thihup.ejb.core.metadata.SessionBeanType;
 import dev.thihup.ejb.core.stateful.StatefulInstanceManager;
 import dev.thihup.ejb.spi.AsyncExecutorProvider;
 import dev.thihup.ejb.spi.NamingProvider;
+import dev.thihup.ejb.spi.NamingReference;
 import dev.thihup.ejb.spi.SecurityContextProvider;
 import dev.thihup.ejb.spi.SpiLoader;
 import dev.thihup.ejb.spi.TimerStoreProvider;
@@ -22,6 +23,7 @@ import jakarta.enterprise.context.Dependent;
 import jakarta.enterprise.context.RequestScoped;
 import jakarta.enterprise.context.SessionScoped;
 import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
 import jakarta.enterprise.inject.spi.AfterDeploymentValidation;
 import jakarta.enterprise.inject.spi.AnnotatedType;
@@ -32,14 +34,17 @@ import jakarta.enterprise.inject.spi.BeforeShutdown;
 import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.inject.spi.Extension;
 import jakarta.enterprise.inject.spi.ProcessAnnotatedType;
+import jakarta.enterprise.inject.spi.ProcessInjectionTarget;
 import jakarta.enterprise.inject.spi.WithAnnotations;
 import jakarta.enterprise.inject.spi.configurator.AnnotatedTypeConfigurator;
 import jakarta.enterprise.util.AnnotationLiteral;
 import jakarta.transaction.UserTransaction;
 
+import javax.naming.NamingException;
 import java.io.Serial;
 import java.lang.annotation.Annotation;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
@@ -64,6 +69,13 @@ public class EjbLiteExtension implements Extension {
     }
 
     public void beforeBeanDiscovery(@Observes BeforeBeanDiscovery bbd) {
+        ClassLoader cl = Thread.currentThread().getContextClassLoader();
+        this.transactionProvider = SpiLoader.loadHighestPriority(TransactionProvider.class, TransactionProvider::priority, cl);
+        this.securityContextProvider = SpiLoader.loadHighestPriority(SecurityContextProvider.class, SecurityContextProvider::priority, cl);
+        this.namingProvider = SpiLoader.loadHighestPriority(NamingProvider.class, NamingProvider::priority, cl);
+        this.asyncExecutorProvider = SpiLoader.loadHighestPriority(AsyncExecutorProvider.class, AsyncExecutorProvider::priority, cl);
+        this.timerStoreProvider = SpiLoader.loadHighestPriority(TimerStoreProvider.class, TimerStoreProvider::priority, cl);
+
         bbd.addStereotype(Stateless.class, Dependent.Literal.INSTANCE);
         bbd.addStereotype(Stateful.class, Dependent.Literal.INSTANCE);
         bbd.addStereotype(Singleton.class, ApplicationScoped.Literal.INSTANCE);
@@ -87,6 +99,8 @@ public class EjbLiteExtension implements Extension {
 
         AnnotatedTypeConfigurator<T> configurator = pat.configureAnnotatedType();
         configurator.add(EJB_MANAGED_LITERAL);
+        configurator.add(Default.Literal.INSTANCE);
+        configurator.add(EjbName.Literal.of(descriptor.ejbName()));
 
         if (!hasExplicitCdiScope(annotatedType)) {
             if (descriptor.type() == SessionBeanType.SINGLETON) {
@@ -98,13 +112,6 @@ public class EjbLiteExtension implements Extension {
     }
 
     public void afterBeanDiscovery(@Observes AfterBeanDiscovery abd, BeanManager beanManager) {
-        ClassLoader cl = Thread.currentThread().getContextClassLoader();
-        this.transactionProvider = SpiLoader.loadHighestPriority(TransactionProvider.class, TransactionProvider::priority, cl);
-        this.securityContextProvider = SpiLoader.loadHighestPriority(SecurityContextProvider.class, SecurityContextProvider::priority, cl);
-        this.namingProvider = SpiLoader.loadHighestPriority(NamingProvider.class, NamingProvider::priority, cl);
-        this.asyncExecutorProvider = SpiLoader.loadHighestPriority(AsyncExecutorProvider.class, AsyncExecutorProvider::priority, cl);
-        this.timerStoreProvider = SpiLoader.loadHighestPriority(TimerStoreProvider.class, TimerStoreProvider::priority, cl);
-
         abd.addBean()
                 .beanClass(EjbRegistry.class)
                 .types(EjbRegistry.class, Object.class)
@@ -123,6 +130,12 @@ public class EjbLiteExtension implements Extension {
                 .scope(ApplicationScoped.class)
                 .createWith(ctx -> transactionProvider);
 
+        abd.addBean()
+                .beanClass(NamingProvider.class)
+                .types(NamingProvider.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> namingProvider);
+
         SessionContext sessionContext = new EjbSessionContext(
                 transactionProvider, securityContextProvider, namingProvider, beanManager);
         abd.addBean()
@@ -130,6 +143,13 @@ public class EjbLiteExtension implements Extension {
                 .types(SessionContext.class, EJBContext.class, Object.class)
                 .scope(ApplicationScoped.class)
                 .createWith(ctx -> sessionContext);
+
+        try {
+            namingProvider.bind("java:comp/EJBContext", sessionContext);
+            namingProvider.bind("java:comp/UserTransaction", transactionProvider.getUserTransaction());
+        } catch (NamingException ex) {
+            abd.addDefinitionError(new DeploymentException("Failed to bind EJB context JNDI entries", ex));
+        }
 
         if (beanManager.getBeans(UserTransaction.class).isEmpty()) {
             abd.addBean()
@@ -140,17 +160,64 @@ public class EjbLiteExtension implements Extension {
         }
     }
 
+    public <X> void processInjectionTarget(@Observes ProcessInjectionTarget<X> pit, BeanManager beanManager) {
+        Class<?> javaClass = pit.getAnnotatedType().getJavaClass();
+        if (EjbInjectionTarget.hasEjbOrResourceMembers(javaClass)) {
+            pit.setInjectionTarget(new EjbInjectionTarget<>(
+                    pit.getInjectionTarget(),
+                    javaClass,
+                    registry,
+                    beanManager,
+                    namingProvider,
+                    transactionProvider
+            ));
+        }
+    }
+
     public void afterDeploymentValidation(@Observes AfterDeploymentValidation adv, BeanManager beanManager) {
+        String moduleName = System.getProperty("dev.thihup.ejb.moduleName", "default");
         Map<String, VisitState> states = new HashMap<>();
         try {
+            bindPortableJndiNames(moduleName, beanManager);
             for (EjbBeanDescriptor descriptor : registry.allDescriptors()) {
                 if (descriptor.type() == SessionBeanType.SINGLETON && descriptor.startup()) {
                     initializeSingletonWithDependencies(descriptor, states, beanManager);
                 }
             }
-        } catch (RuntimeException ex) {
-            adv.addDeploymentProblem(new DeploymentException("Failed to initialize @Startup @Singleton EJB", ex));
+        } catch (RuntimeException | NamingException ex) {
+            adv.addDeploymentProblem(new DeploymentException("Failed during EJB deployment validation", ex));
         }
+    }
+
+    private void bindPortableJndiNames(String moduleName, BeanManager beanManager) throws NamingException {
+        for (EjbBeanDescriptor descriptor : registry.allDescriptors()) {
+            List<Class<?>> views = descriptor.allClientViews();
+            String ejbName = descriptor.ejbName();
+            for (Class<?> view : views) {
+                NamingReference reference = createViewReference(descriptor, view, beanManager);
+                namingProvider.bind("java:global/" + moduleName + "/" + ejbName + "!" + view.getName(), reference);
+                namingProvider.bind("java:app/" + moduleName + "/" + ejbName + "!" + view.getName(), reference);
+                namingProvider.bind("java:module/" + ejbName + "!" + view.getName(), reference);
+            }
+            if (views.size() == 1) {
+                NamingReference shortRef = createViewReference(descriptor, views.get(0), beanManager);
+                namingProvider.bind("java:global/" + moduleName + "/" + ejbName, shortRef);
+                namingProvider.bind("java:app/" + moduleName + "/" + ejbName, shortRef);
+                namingProvider.bind("java:module/" + ejbName, shortRef);
+            }
+        }
+    }
+
+    private static NamingReference createViewReference(EjbBeanDescriptor descriptor,
+                                                       Class<?> view,
+                                                       BeanManager beanManager) {
+        return () -> {
+            Bean<?> bean = beanManager.resolve(beanManager.getBeans(
+                    descriptor.beanClass(), EjbName.Literal.of(descriptor.ejbName())));
+            Object instance = beanManager.getReference(
+                    bean, descriptor.beanClass(), beanManager.createCreationalContext(bean));
+            return EjbViewProxy.wrapIfInterface(view, instance);
+        };
     }
 
     public void beforeShutdown(@Observes BeforeShutdown bs) {
@@ -186,7 +253,8 @@ public class EjbLiteExtension implements Extension {
             initializeSingletonWithDependencies(dependency, states, beanManager);
         }
 
-        Bean<?> bean = beanManager.resolve(beanManager.getBeans(descriptor.beanClass()));
+        Bean<?> bean = beanManager.resolve(beanManager.getBeans(
+                descriptor.beanClass(), EjbName.Literal.of(descriptor.ejbName())));
         Object reference = beanManager.getReference(bean, descriptor.beanClass(), beanManager.createCreationalContext(bean));
         // Invoking a harmless method on the client proxy forces Weld to instantiate the @ApplicationScoped bean
         // and execute its @PostConstruct callback deterministically at startup.

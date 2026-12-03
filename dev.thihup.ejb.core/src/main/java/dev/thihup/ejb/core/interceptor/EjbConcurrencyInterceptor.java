@@ -45,10 +45,17 @@ public class EjbConcurrencyInterceptor {
             return ctx.proceed();
         }
 
+        Class<?> invokedView = EjbInvocationContext.currentInvokedView();
+        if (invokedView == null) {
+            invokedView = (!descriptor.noInterfaceView() && descriptor.localInterfaces().size() == 1)
+                    ? descriptor.localInterfaces().get(0)
+                    : descriptor.beanClass();
+        }
+
         EjbInvocationContext.push(new EjbInvocationContext.Frame(
                 descriptor,
                 ctx.getTarget(),
-                targetClass,
+                invokedView,
                 null,
                 ctx.getContextData()
         ));

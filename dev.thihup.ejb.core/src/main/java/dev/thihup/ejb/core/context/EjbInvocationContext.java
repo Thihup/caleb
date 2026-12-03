@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class EjbInvocationContext {
 
     private static final ThreadLocal<Deque<Frame>> STACK = ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<Deque<Class<?>>> INVOKED_VIEW_STACK = ThreadLocal.withInitial(ArrayDeque::new);
 
     private EjbInvocationContext() {
     }
@@ -77,6 +78,29 @@ public final class EjbInvocationContext {
         Frame top = stack.peek();
         if (top == null) {
             STACK.remove();
+        }
+        return top;
+    }
+
+    public static void pushInvokedView(Class<?> viewInterface) {
+        INVOKED_VIEW_STACK.get().push(viewInterface);
+    }
+
+    public static void popInvokedView() {
+        Deque<Class<?>> stack = INVOKED_VIEW_STACK.get();
+        if (!stack.isEmpty()) {
+            stack.pop();
+        }
+        if (stack.isEmpty()) {
+            INVOKED_VIEW_STACK.remove();
+        }
+    }
+
+    public static Class<?> currentInvokedView() {
+        Deque<Class<?>> stack = INVOKED_VIEW_STACK.get();
+        Class<?> top = stack.peek();
+        if (top == null) {
+            INVOKED_VIEW_STACK.remove();
         }
         return top;
     }

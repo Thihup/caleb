@@ -1,5 +1,7 @@
 package dev.thihup.ejb.core.context;
 
+import dev.thihup.ejb.core.cdi.EjbName;
+import dev.thihup.ejb.core.cdi.EjbViewProxy;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.spi.NamingProvider;
 import dev.thihup.ejb.spi.SecurityContextProvider;
@@ -146,15 +148,14 @@ public class EjbSessionContext implements SessionContext {
             throw new IllegalStateException("No active EJB invocation on current thread");
         }
         EjbBeanDescriptor descriptor = frame.descriptor();
-        boolean validView = (descriptor.noInterfaceView() && businessInterface.isAssignableFrom(descriptor.beanClass()))
-                || descriptor.localInterfaces().contains(businessInterface);
-        if (!validView) {
+        if (!descriptor.isValidView(businessInterface)) {
             throw new IllegalStateException("Class " + businessInterface.getName()
                     + " is not a business view of EJB " + descriptor.ejbName());
         }
-        Bean<?> bean = beanManager.resolve(beanManager.getBeans(descriptor.beanClass()));
-        Object reference = beanManager.getReference(bean, businessInterface, beanManager.createCreationalContext(bean));
-        return businessInterface.cast(reference);
+        Bean<?> bean = beanManager.resolve(beanManager.getBeans(
+                descriptor.beanClass(), EjbName.Literal.of(descriptor.ejbName())));
+        Object reference = beanManager.getReference(bean, descriptor.beanClass(), beanManager.createCreationalContext(bean));
+        return EjbViewProxy.wrapIfInterface(businessInterface, reference);
     }
 
     @Override

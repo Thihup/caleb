@@ -225,27 +225,62 @@ public final class EjbMetadataScanner {
     private static List<Class<?>> discoverLocalInterfaces(Class<?> beanClass) {
         List<Class<?>> result = new ArrayList<>();
         Local beanLocal = beanClass.getAnnotation(Local.class);
-        if (beanLocal != null && beanLocal.value().length > 0) {
-            for (Class<?> localIface : beanLocal.value()) {
-                result.add(localIface);
+        if (beanLocal != null) {
+            if (beanLocal.value().length > 0) {
+                for (Class<?> localIface : beanLocal.value()) {
+                    if (!localIface.isInterface()) {
+                        throw new EJBException("@Local target " + localIface.getName()
+                                + " on bean " + beanClass.getName() + " must be an interface");
+                    }
+                    if (!localIface.isAssignableFrom(beanClass)) {
+                        throw new EJBException("Bean " + beanClass.getName()
+                                + " does not implement @Local interface " + localIface.getName());
+                    }
+                    result.add(localIface);
+                }
+                return result;
             }
+            List<Class<?>> candidates = businessInterfaceCandidates(beanClass);
+            if (candidates.size() != 1) {
+                throw new EJBException("@Local without explicit value on bean " + beanClass.getName()
+                        + " requires exactly one implemented business interface, found: " + candidates.size());
+            }
+            result.add(candidates.get(0));
             return result;
         }
-        List<Class<?>> candidates = new ArrayList<>();
+
         for (Class<?> iface : beanClass.getInterfaces()) {
-            if (iface == Serializable.class || iface == Externalizable.class
-                    || iface.getName().startsWith("jakarta.ejb.")) {
+            if (isExcludedInterface(iface)) {
                 continue;
             }
             if (iface.isAnnotationPresent(Local.class)) {
                 result.add(iface);
-            } else {
-                candidates.add(iface);
             }
         }
-        if (result.isEmpty() && candidates.size() == 1) {
+        if (!result.isEmpty() || beanClass.isAnnotationPresent(LocalBean.class)) {
+            return result;
+        }
+
+        List<Class<?>> candidates = businessInterfaceCandidates(beanClass);
+        if (candidates.size() == 1) {
             result.add(candidates.get(0));
         }
         return result;
+    }
+
+    private static List<Class<?>> businessInterfaceCandidates(Class<?> beanClass) {
+        List<Class<?>> candidates = new ArrayList<>();
+        for (Class<?> iface : beanClass.getInterfaces()) {
+            if (!isExcludedInterface(iface)) {
+                candidates.add(iface);
+            }
+        }
+        return candidates;
+    }
+
+    private static boolean isExcludedInterface(Class<?> iface) {
+        return iface == Serializable.class
+                || iface == Externalizable.class
+                || iface.getName().startsWith("jakarta.ejb.");
     }
 }
