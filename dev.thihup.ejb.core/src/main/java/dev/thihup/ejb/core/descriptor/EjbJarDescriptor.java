@@ -1,5 +1,6 @@
 package dev.thihup.ejb.core.descriptor;
 
+import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.TransactionAttributeType;
 import jakarta.ejb.TransactionManagementType;
 
@@ -11,7 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Parsed immutable representation of one or more {@code ejb-jar.xml} deployment descriptors.
+ * Parsed immutable representation of one or more {@code ejb-jar.xml} and {@code web.xml} deployment descriptors.
  */
 public record EjbJarDescriptor(
         List<SessionBeanXml> sessionBeans,
@@ -19,12 +20,25 @@ public record EjbJarDescriptor(
         List<MethodPermissionXml> methodPermissions,
         List<ExcludeListMethodXml> excludeList,
         List<ApplicationExceptionXml> applicationExceptions,
-        List<InterceptorBindingXml> interceptorBindings
+        List<InterceptorBindingXml> interceptorBindings,
+        List<EnvEntryXml> webEnvEntries,
+        List<EjbLocalRefXml> webEjbLocalRefs
 ) {
 
     public static final EjbJarDescriptor EMPTY = new EjbJarDescriptor(
-            List.of(), List.of(), List.of(), List.of(), List.of(), List.of()
+            List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()
     );
+
+    public EjbJarDescriptor(
+            List<SessionBeanXml> sessionBeans,
+            List<ContainerTransactionXml> containerTransactions,
+            List<MethodPermissionXml> methodPermissions,
+            List<ExcludeListMethodXml> excludeList,
+            List<ApplicationExceptionXml> applicationExceptions,
+            List<InterceptorBindingXml> interceptorBindings) {
+        this(sessionBeans, containerTransactions, methodPermissions, excludeList,
+                applicationExceptions, interceptorBindings, List.of(), List.of());
+    }
 
     public EjbJarDescriptor {
         sessionBeans = List.copyOf(sessionBeans);
@@ -33,6 +47,8 @@ public record EjbJarDescriptor(
         excludeList = List.copyOf(excludeList);
         applicationExceptions = List.copyOf(applicationExceptions);
         interceptorBindings = List.copyOf(interceptorBindings);
+        webEnvEntries = webEnvEntries == null ? List.of() : List.copyOf(webEnvEntries);
+        webEjbLocalRefs = webEjbLocalRefs == null ? List.of() : List.copyOf(webEjbLocalRefs);
     }
 
     public record MethodSelector(
@@ -90,13 +106,57 @@ public record EjbJarDescriptor(
         }
     }
 
+    public record EnvEntryXml(
+            String name,
+            String type,
+            String value,
+            String injectionTargetClass,
+            String injectionTargetName
+    ) {
+    }
+
+    public record EjbLocalRefXml(
+            String name,
+            String localInterface,
+            String ejbLink,
+            String lookupName,
+            String injectionTargetClass,
+            String injectionTargetName
+    ) {
+    }
+
     public record SessionBeanXml(
             String ejbName,
             String ejbClass,
             String sessionType,
             TransactionManagementType transactionManagement,
-            String runAsRole
+            String runAsRole,
+            List<String> businessLocal,
+            boolean localBean,
+            Boolean startup,
+            List<String> dependsOn,
+            ConcurrencyManagementType concurrencyManagement,
+            List<MethodSelector> asyncMethods,
+            List<EnvEntryXml> envEntries,
+            List<EjbLocalRefXml> ejbLocalRefs
     ) {
+        public SessionBeanXml(
+                String ejbName,
+                String ejbClass,
+                String sessionType,
+                TransactionManagementType transactionManagement,
+                String runAsRole) {
+            this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
+                    List.of(), false, null, List.of(), null, List.of(), List.of(), List.of());
+        }
+
+        public SessionBeanXml {
+            businessLocal = businessLocal == null ? List.of() : List.copyOf(businessLocal);
+            dependsOn = dependsOn == null ? List.of() : List.copyOf(dependsOn);
+            asyncMethods = asyncMethods == null ? List.of() : List.copyOf(asyncMethods);
+            envEntries = envEntries == null ? List.of() : List.copyOf(envEntries);
+            ejbLocalRefs = ejbLocalRefs == null ? List.of() : List.copyOf(ejbLocalRefs);
+        }
     }
 
     public record ContainerTransactionXml(
@@ -182,7 +242,18 @@ public record EjbJarDescriptor(
         mergedInterceptors.addAll(interceptorBindings);
         mergedInterceptors.addAll(other.interceptorBindings);
 
-        return new EjbJarDescriptor(mergedSessions, mergedTx, mergedPerms, mergedExcludes, mergedAppEx, mergedInterceptors);
+        List<EnvEntryXml> mergedWebEnv = new ArrayList<>(webEnvEntries.size() + other.webEnvEntries.size());
+        mergedWebEnv.addAll(webEnvEntries);
+        mergedWebEnv.addAll(other.webEnvEntries);
+
+        List<EjbLocalRefXml> mergedWebRefs = new ArrayList<>(webEjbLocalRefs.size() + other.webEjbLocalRefs.size());
+        mergedWebRefs.addAll(webEjbLocalRefs);
+        mergedWebRefs.addAll(other.webEjbLocalRefs);
+
+        return new EjbJarDescriptor(
+                mergedSessions, mergedTx, mergedPerms, mergedExcludes,
+                mergedAppEx, mergedInterceptors, mergedWebEnv, mergedWebRefs
+        );
     }
 
     public Optional<SessionBeanXml> findSessionBean(String ejbName, Class<?> beanClass) {
@@ -192,6 +263,19 @@ public record EjbJarDescriptor(
                 return Optional.of(sb);
             }
             if (className != null && className.equals(sb.ejbClass())) {
+                return Optional.of(sb);
+            }
+        }
+        return Optional.empty();
+    }
+
+    public Optional<SessionBeanXml> findSessionBeanByClass(Class<?> beanClass) {
+        if (beanClass == null) {
+            return Optional.empty();
+        }
+        String className = beanClass.getName();
+        for (SessionBeanXml sb : sessionBeans) {
+            if (className.equals(sb.ejbClass())) {
                 return Optional.of(sb);
             }
         }

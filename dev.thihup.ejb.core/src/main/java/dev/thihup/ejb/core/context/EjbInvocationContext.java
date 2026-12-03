@@ -2,6 +2,7 @@ package dev.thihup.ejb.core.context;
 
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 
+import java.lang.reflect.Method;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashMap;
@@ -28,6 +29,7 @@ public final class EjbInvocationContext {
         private final boolean asyncInvocation;
         private final AtomicBoolean cancelCalled;
         private final Map<String, Object> contextData;
+        private final Method invokedMethod;
 
         public Frame(EjbBeanDescriptor descriptor,
                      Object target,
@@ -35,12 +37,27 @@ public final class EjbInvocationContext {
                      boolean asyncInvocation,
                      AtomicBoolean cancelCalled,
                      Map<String, Object> contextData) {
+            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, null);
+        }
+
+        public Frame(EjbBeanDescriptor descriptor,
+                     Object target,
+                     Class<?> invokedBusinessInterface,
+                     boolean asyncInvocation,
+                     AtomicBoolean cancelCalled,
+                     Map<String, Object> contextData,
+                     Method invokedMethod) {
             this.descriptor = descriptor;
             this.target = target;
             this.invokedBusinessInterface = invokedBusinessInterface;
             this.asyncInvocation = asyncInvocation;
             this.cancelCalled = cancelCalled != null ? cancelCalled : new AtomicBoolean(false);
             this.contextData = contextData != null ? contextData : new HashMap<>();
+            this.invokedMethod = invokedMethod;
+        }
+
+        public Method invokedMethod() {
+            return invokedMethod;
         }
 
         public EjbBeanDescriptor descriptor() {

@@ -18,6 +18,7 @@ import dev.thihup.ejb.spi.SpiLoader;
 import dev.thihup.ejb.spi.TimerStoreProvider;
 import dev.thihup.ejb.spi.TransactionProvider;
 import jakarta.ejb.EJBContext;
+import jakarta.ejb.EJBException;
 import jakarta.ejb.SessionContext;
 import jakarta.ejb.Singleton;
 import jakarta.ejb.Stateful;
@@ -41,7 +42,6 @@ import jakarta.enterprise.inject.spi.DeploymentException;
 import jakarta.enterprise.inject.spi.Extension;
 import jakarta.enterprise.inject.spi.ProcessAnnotatedType;
 import jakarta.enterprise.inject.spi.ProcessInjectionTarget;
-import jakarta.enterprise.inject.spi.WithAnnotations;
 import jakarta.enterprise.inject.spi.configurator.AnnotatedTypeConfigurator;
 import jakarta.enterprise.util.AnnotationLiteral;
 import jakarta.transaction.UserTransaction;
@@ -49,6 +49,8 @@ import jakarta.transaction.UserTransaction;
 import javax.naming.NamingException;
 import java.io.Serial;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -101,11 +103,19 @@ public class EjbLiteExtension implements Extension {
         bbd.addStereotype(Singleton.class, ApplicationScoped.Literal.INSTANCE);
     }
 
-    public <T> void processAnnotatedType(
-            @Observes @WithAnnotations({Stateless.class, Stateful.class, Singleton.class}) ProcessAnnotatedType<T> pat) {
+    public <T> void processAnnotatedType(@Observes ProcessAnnotatedType<T> pat) {
         AnnotatedType<T> annotatedType = pat.getAnnotatedType();
         Class<T> beanClass = annotatedType.getJavaClass();
-        if (beanClass.isInterface()) {
+        if (beanClass.isInterface()
+                || beanClass.isAnnotation()
+                || beanClass.isEnum()
+                || Modifier.isAbstract(beanClass.getModifiers())) {
+            return;
+        }
+        if (!beanClass.isAnnotationPresent(Stateless.class)
+                && !beanClass.isAnnotationPresent(Stateful.class)
+                && !beanClass.isAnnotationPresent(Singleton.class)
+                && ejbJarDescriptor.findSessionBeanByClass(beanClass).isEmpty()) {
             return;
         }
 
@@ -233,6 +243,11 @@ public class EjbLiteExtension implements Extension {
         Map<String, VisitState> states = new HashMap<>();
         try {
             bindPortableJndiNames(moduleName, beanManager);
+            bindEnvironmentEntriesAndRefs(beanManager);
+            for (EjbBeanDescriptor descriptor : registry.allDescriptors()) {
+                EjbInjectionTarget.bindClassLevelAnnotations(
+                        descriptor.beanClass(), registry, beanManager, namingProvider, transactionProvider);
+            }
             for (EjbBeanDescriptor descriptor : registry.allDescriptors()) {
                 if (descriptor.type() == SessionBeanType.SINGLETON && descriptor.startup()) {
                     initializeSingletonWithDependencies(descriptor, states, beanManager);
@@ -244,7 +259,126 @@ public class EjbLiteExtension implements Extension {
         }
     }
 
+    private void bindEnvironmentEntriesAndRefs(BeanManager beanManager) throws NamingException {
+        List<EjbJarDescriptor.EnvEntryXml> allEnvEntries = new ArrayList<>(ejbJarDescriptor.webEnvEntries());
+        List<EjbJarDescriptor.EjbLocalRefXml> allRefs = new ArrayList<>(ejbJarDescriptor.webEjbLocalRefs());
+        for (EjbJarDescriptor.SessionBeanXml sb : ejbJarDescriptor.sessionBeans()) {
+            allEnvEntries.addAll(sb.envEntries());
+            allRefs.addAll(sb.ejbLocalRefs());
+        }
+
+        ClassLoader cl = Thread.currentThread().getContextClassLoader();
+        for (EjbJarDescriptor.EnvEntryXml entry : allEnvEntries) {
+            if (entry.value() == null) {
+                continue;
+            }
+            Object converted = convertEnvValue(entry.type(), entry.value(), cl);
+            if (entry.name() != null && !entry.name().isBlank()) {
+                String jndiName = entry.name().startsWith("java:") ? entry.name() : "java:comp/env/" + entry.name();
+                namingProvider.bind(jndiName, converted);
+            }
+            if (entry.injectionTargetClass() != null && entry.injectionTargetName() != null) {
+                namingProvider.bind("java:comp/env/" + entry.injectionTargetClass() + "/" + entry.injectionTargetName(), converted);
+            }
+        }
+
+        for (EjbJarDescriptor.EjbLocalRefXml ref : allRefs) {
+            NamingReference namingRef = resolveLocalRef(ref, beanManager, cl);
+            if (namingRef == null) {
+                continue;
+            }
+            if (ref.name() != null && !ref.name().isBlank()) {
+                String jndiName = ref.name().startsWith("java:") ? ref.name() : "java:comp/env/" + ref.name();
+                namingProvider.bind(jndiName, namingRef);
+            }
+            if (ref.injectionTargetClass() != null && ref.injectionTargetName() != null) {
+                namingProvider.bind("java:comp/env/" + ref.injectionTargetClass() + "/" + ref.injectionTargetName(), namingRef);
+            }
+        }
+    }
+
+    private NamingReference resolveLocalRef(EjbJarDescriptor.EjbLocalRefXml ref,
+                                            BeanManager beanManager,
+                                            ClassLoader cl) {
+        if (ref.lookupName() != null && !ref.lookupName().isBlank()) {
+            return () -> {
+                try {
+                    return namingProvider.lookup(ref.lookupName());
+                } catch (NamingException ex) {
+                    throw new EJBException("Failed lookup for ejb-local-ref '" + ref.name() + "'", ex);
+                }
+            };
+        }
+        Class<?> viewType = null;
+        if (ref.localInterface() != null && !ref.localInterface().isBlank()) {
+            try {
+                viewType = Class.forName(ref.localInterface(), false, cl != null ? cl : getClass().getClassLoader());
+            } catch (ClassNotFoundException ignored) {
+                // Ignore unresolvable interface name
+            }
+        }
+        EjbBeanDescriptor target = null;
+        if (ref.ejbLink() != null && !ref.ejbLink().isBlank()) {
+            String link = ref.ejbLink();
+            int hashIdx = link.indexOf('#');
+            if (hashIdx >= 0) {
+                link = link.substring(hashIdx + 1);
+            }
+            target = registry.findByName(link).orElse(null);
+        } else if (viewType != null) {
+            Class<?> requiredView = viewType;
+            List<EjbBeanDescriptor> matches = registry.allDescriptors().stream()
+                    .filter(d -> d.isValidView(requiredView))
+                    .toList();
+            if (matches.size() == 1) {
+                target = matches.get(0);
+            }
+        }
+        if (target == null) {
+            return null;
+        }
+        Class<?> resolvedView = viewType != null ? viewType : target.beanClass();
+        return createViewReference(target, resolvedView, beanManager);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Object convertEnvValue(String typeName, String rawValue, ClassLoader cl) {
+        if (typeName == null || typeName.isBlank() || "java.lang.String".equals(typeName)) {
+            return rawValue;
+        }
+        return switch (typeName) {
+            case "java.lang.Boolean" -> Boolean.valueOf(rawValue);
+            case "java.lang.Byte" -> Byte.valueOf(rawValue);
+            case "java.lang.Short" -> Short.valueOf(rawValue);
+            case "java.lang.Integer" -> Integer.valueOf(rawValue);
+            case "java.lang.Long" -> Long.valueOf(rawValue);
+            case "java.lang.Float" -> Float.valueOf(rawValue);
+            case "java.lang.Double" -> Double.valueOf(rawValue);
+            case "java.lang.Character" -> rawValue.isEmpty() ? '\0' : rawValue.charAt(0);
+            case "java.lang.Class" -> {
+                try {
+                    yield Class.forName(rawValue, false, cl != null ? cl : EjbLiteExtension.class.getClassLoader());
+                } catch (ClassNotFoundException ex) {
+                    throw new EJBException("env-entry Class not found: " + rawValue, ex);
+                }
+            }
+            default -> {
+                try {
+                    Class<?> cls = Class.forName(typeName, false, cl != null ? cl : EjbLiteExtension.class.getClassLoader());
+                    if (cls.isEnum()) {
+                        yield Enum.valueOf((Class<? extends Enum>) cls, rawValue);
+                    }
+                    yield rawValue;
+                } catch (ClassNotFoundException ex) {
+                    throw new EJBException("Unsupported env-entry-type: " + typeName, ex);
+                }
+            }
+        };
+    }
+
     private void bindPortableJndiNames(String moduleName, BeanManager beanManager) throws NamingException {
+        namingProvider.bind("java:module/ModuleName", moduleName);
+        namingProvider.bind("java:app/AppName", moduleName);
         for (EjbBeanDescriptor descriptor : registry.allDescriptors()) {
             List<Class<?>> views = descriptor.allClientViews();
             String ejbName = descriptor.ejbName();

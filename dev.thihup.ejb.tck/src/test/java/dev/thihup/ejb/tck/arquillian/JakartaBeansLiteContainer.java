@@ -145,6 +145,10 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
                 xmlDescriptor = xmlDescriptor.merge(EjbJarXmlParser.parse(asset.openStream()));
                 continue;
             }
+            if (isWebXml(path)) {
+                xmlDescriptor = xmlDescriptor.merge(EjbJarXmlParser.parseWebXml(asset.openStream()));
+                continue;
+            }
             if (asset instanceof ClassAsset classAsset) {
                 considerBeanClass(classAsset.getSource(), beanClasses);
             } else if (path.endsWith(".class")) {
@@ -163,6 +167,10 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
 
     private static boolean isEjbJarXml(String path) {
         return "/WEB-INF/ejb-jar.xml".equals(path) || "/META-INF/ejb-jar.xml".equals(path);
+    }
+
+    private static boolean isWebXml(String path) {
+        return "/WEB-INF/web.xml".equals(path);
     }
 
     private static String toClassName(String path) {

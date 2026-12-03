@@ -7,7 +7,6 @@ import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.core.metadata.SessionBeanType;
 import jakarta.annotation.Priority;
 import jakarta.ejb.ConcurrencyManagementType;
-import jakarta.ejb.ConcurrentAccessException;
 import jakarta.ejb.ConcurrentAccessTimeoutException;
 import jakarta.ejb.LockType;
 import jakarta.inject.Inject;
@@ -64,7 +63,8 @@ public class EjbConcurrencyInterceptor {
                 invokedView,
                 cancelFlag != null,
                 cancelFlag,
-                ctx.getContextData()
+                ctx.getContextData(),
+                ctx.getMethod()
         ));
         try {
             if (descriptor.type() == SessionBeanType.SINGLETON
@@ -95,7 +95,7 @@ public class EjbConcurrencyInterceptor {
         } else if (timeoutNanos == 0) {
             acquired = lock.tryLock();
             if (!acquired) {
-                throw new ConcurrentAccessException("Concurrent access denied on @Singleton "
+                throw new ConcurrentAccessTimeoutException("Concurrent access denied (@AccessTimeout(0)) on @Singleton "
                         + descriptor.ejbName() + " for method " + method.getName());
             }
         } else {

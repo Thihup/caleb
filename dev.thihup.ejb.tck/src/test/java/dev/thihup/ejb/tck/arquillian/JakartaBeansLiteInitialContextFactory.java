@@ -25,10 +25,16 @@ public class JakartaBeansLiteInitialContextFactory implements InitialContextFact
 
     @Override
     public Context getInitialContext(Hashtable<?, ?> environment) {
-        return new ActiveNamingContext();
+        return new ActiveNamingContext("");
     }
 
     private static final class ActiveNamingContext implements Context {
+
+        private final String prefix;
+
+        private ActiveNamingContext(String prefix) {
+            this.prefix = prefix;
+        }
 
         @Override
         public Object lookup(Name name) throws NamingException {
@@ -41,14 +47,28 @@ public class JakartaBeansLiteInitialContextFactory implements InitialContextFact
             if (deployment == null) {
                 throw new NameNotFoundException("No active Jakarta Beans Lite TCK deployment for lookup: " + name);
             }
+            String raw = name != null ? name.trim() : "";
+            String fullName = resolveFullName(raw);
+            if (isNamespacePrefix(fullName)) {
+                return new ActiveNamingContext(fullName);
+            }
             NamingProvider provider = deployment.namingProvider();
             try {
-                return provider.lookup(name);
+                return provider.lookup(fullName);
             } catch (NamingException primaryEx) {
-                if (name != null && !name.startsWith("java:")) {
-                    String normalized = name.startsWith("/") ? name.substring(1) : name;
+                if (fullName.startsWith("java:module/env/")) {
+                    String compAlias = "java:comp/env/" + fullName.substring("java:module/env/".length());
+                    try {
+                        return provider.lookup(compAlias);
+                    } catch (NamingException ignored) {
+                        // Fall through to generic lookup fallbacks
+                    }
+                }
+                if (!fullName.startsWith("java:")) {
+                    String normalized = fullName.startsWith("/") ? fullName.substring(1) : fullName;
                     for (String candidate : new String[]{
                             "java:comp/env/" + normalized,
+                            "java:comp/" + normalized,
                             "java:module/" + normalized,
                             "java:app/" + deployment.moduleName() + "/" + normalized,
                             "java:global/" + deployment.moduleName() + "/" + normalized
@@ -62,6 +82,23 @@ public class JakartaBeansLiteInitialContextFactory implements InitialContextFact
                 }
                 throw primaryEx;
             }
+        }
+
+        private String resolveFullName(String name) {
+            if (prefix.isEmpty() || name.startsWith("java:")) {
+                return name;
+            }
+            String rel = name.startsWith("/") ? name.substring(1) : name;
+            return rel.isEmpty() ? prefix : prefix + "/" + rel;
+        }
+
+        private static boolean isNamespacePrefix(String name) {
+            return "java:comp".equals(name)
+                    || "java:comp/env".equals(name)
+                    || "java:module".equals(name)
+                    || "java:module/env".equals(name)
+                    || "java:app".equals(name)
+                    || "java:global".equals(name);
         }
 
         @Override

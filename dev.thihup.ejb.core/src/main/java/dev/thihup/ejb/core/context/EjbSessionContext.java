@@ -13,6 +13,7 @@ import jakarta.ejb.EJBLocalObject;
 import jakarta.ejb.EJBObject;
 import jakarta.ejb.SessionContext;
 import jakarta.ejb.TimerService;
+import jakarta.ejb.TransactionAttributeType;
 import jakarta.ejb.TransactionManagementType;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
@@ -111,8 +112,19 @@ public class EjbSessionContext implements SessionContext {
 
     private void ensureContainerManagedTransaction(String methodName) {
         EjbInvocationContext.Frame frame = EjbInvocationContext.current();
-        if (frame != null && frame.descriptor().transactionManagement() == TransactionManagementType.BEAN) {
-            throw new IllegalStateException(methodName + " is not allowed for Bean-Managed Transactions (BMT)");
+        if (frame != null) {
+            if (frame.descriptor().transactionManagement() == TransactionManagementType.BEAN) {
+                throw new IllegalStateException(methodName + " is not allowed for Bean-Managed Transactions (BMT)");
+            }
+            if (frame.invokedMethod() != null) {
+                TransactionAttributeType attr = frame.descriptor().resolveTransactionAttribute(frame.invokedMethod());
+                if (attr == TransactionAttributeType.SUPPORTS
+                        || attr == TransactionAttributeType.NOT_SUPPORTED
+                        || attr == TransactionAttributeType.NEVER) {
+                    throw new IllegalStateException(methodName
+                            + " is not allowed in CMT method with @TransactionAttribute(" + attr + ")");
+                }
+            }
         }
     }
 

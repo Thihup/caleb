@@ -42,7 +42,8 @@ public record EjbBeanDescriptor(
         TimerMetadata timerMetadata,
         SecurityMetadata securityMetadata,
         List<EjbJarDescriptor.ContainerTransactionXml> xmlTransactions,
-        List<EjbJarDescriptor.ApplicationExceptionXml> xmlApplicationExceptions
+        List<EjbJarDescriptor.ApplicationExceptionXml> xmlApplicationExceptions,
+        List<EjbJarDescriptor.MethodSelector> xmlAsyncMethods
 ) {
 
     public enum SecurityPolicyKind {
@@ -222,8 +223,18 @@ public record EjbBeanDescriptor(
     }
 
     public boolean isAsynchronous(Method method) {
-        return beanClass.isAnnotationPresent(Asynchronous.class)
-                || (method != null && method.isAnnotationPresent(Asynchronous.class));
+        if (beanClass.isAnnotationPresent(Asynchronous.class)
+                || (method != null && method.isAnnotationPresent(Asynchronous.class))) {
+            return true;
+        }
+        if (xmlAsyncMethods != null && method != null) {
+            for (EjbJarDescriptor.MethodSelector selector : xmlAsyncMethods) {
+                if (selector.matches(method)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     public boolean isApplicationException(Throwable throwable) {

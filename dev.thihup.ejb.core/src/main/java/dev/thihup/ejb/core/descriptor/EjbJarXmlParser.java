@@ -1,5 +1,6 @@
 package dev.thihup.ejb.core.descriptor;
 
+import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.EJBException;
 import jakarta.ejb.TransactionAttributeType;
 import jakarta.ejb.TransactionManagementType;
@@ -19,7 +20,7 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * Parses Jakarta Enterprise Beans {@code ejb-jar.xml} descriptors into {@link EjbJarDescriptor}.
+ * Parses Jakarta Enterprise Beans {@code ejb-jar.xml} and {@code web.xml} descriptors into {@link EjbJarDescriptor}.
  */
 public final class EjbJarXmlParser {
 
@@ -43,6 +44,63 @@ public final class EjbJarXmlParser {
         if (stream == null) {
             return EjbJarDescriptor.EMPTY;
         }
+        Element root = parseRootElement(stream, "ejb-jar.xml");
+        if (root == null) {
+            return EjbJarDescriptor.EMPTY;
+        }
+
+        List<EjbJarDescriptor.SessionBeanXml> sessions = new ArrayList<>();
+        List<EjbJarDescriptor.ContainerTransactionXml> transactions = new ArrayList<>();
+        List<EjbJarDescriptor.MethodPermissionXml> permissions = new ArrayList<>();
+        List<EjbJarDescriptor.ExcludeListMethodXml> excludes = new ArrayList<>();
+        List<EjbJarDescriptor.ApplicationExceptionXml> appExceptions = new ArrayList<>();
+        List<EjbJarDescriptor.InterceptorBindingXml> interceptorBindings = new ArrayList<>();
+
+        for (Element enterpriseBeans : childElements(root, "enterprise-beans")) {
+            for (Element sessionEl : childElements(enterpriseBeans, "session")) {
+                sessions.add(parseSessionBean(sessionEl));
+            }
+        }
+
+        for (Element assembly : childElements(root, "assembly-descriptor")) {
+            for (Element txEl : childElements(assembly, "container-transaction")) {
+                parseContainerTransaction(txEl, transactions);
+            }
+            for (Element permEl : childElements(assembly, "method-permission")) {
+                parseMethodPermission(permEl, permissions);
+            }
+            for (Element excludeEl : childElements(assembly, "exclude-list")) {
+                parseExcludeList(excludeEl, excludes);
+            }
+            for (Element appExEl : childElements(assembly, "application-exception")) {
+                appExceptions.add(parseApplicationException(appExEl));
+            }
+            for (Element bindingEl : childElements(assembly, "interceptor-binding")) {
+                interceptorBindings.add(parseInterceptorBinding(bindingEl));
+            }
+        }
+
+        return new EjbJarDescriptor(
+                sessions, transactions, permissions, excludes, appExceptions, interceptorBindings, List.of(), List.of()
+        );
+    }
+
+    public static EjbJarDescriptor parseWebXml(InputStream stream) {
+        if (stream == null) {
+            return EjbJarDescriptor.EMPTY;
+        }
+        Element root = parseRootElement(stream, "web.xml");
+        if (root == null) {
+            return EjbJarDescriptor.EMPTY;
+        }
+        List<EjbJarDescriptor.EnvEntryXml> envEntries = parseEnvEntries(root);
+        List<EjbJarDescriptor.EjbLocalRefXml> ejbLocalRefs = parseEjbRefs(root);
+        return new EjbJarDescriptor(
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), envEntries, ejbLocalRefs
+        );
+    }
+
+    private static Element parseRootElement(InputStream stream, String label) {
         try {
             DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
             factory.setNamespaceAware(true);
@@ -60,50 +118,11 @@ public final class EjbJarXmlParser {
             } finally {
                 stream.close();
             }
-
-            Element root = document.getDocumentElement();
-            if (root == null) {
-                return EjbJarDescriptor.EMPTY;
-            }
-
-            List<EjbJarDescriptor.SessionBeanXml> sessions = new ArrayList<>();
-            List<EjbJarDescriptor.ContainerTransactionXml> transactions = new ArrayList<>();
-            List<EjbJarDescriptor.MethodPermissionXml> permissions = new ArrayList<>();
-            List<EjbJarDescriptor.ExcludeListMethodXml> excludes = new ArrayList<>();
-            List<EjbJarDescriptor.ApplicationExceptionXml> appExceptions = new ArrayList<>();
-            List<EjbJarDescriptor.InterceptorBindingXml> interceptorBindings = new ArrayList<>();
-
-            for (Element enterpriseBeans : childElements(root, "enterprise-beans")) {
-                for (Element sessionEl : childElements(enterpriseBeans, "session")) {
-                    sessions.add(parseSessionBean(sessionEl));
-                }
-            }
-
-            for (Element assembly : childElements(root, "assembly-descriptor")) {
-                for (Element txEl : childElements(assembly, "container-transaction")) {
-                    parseContainerTransaction(txEl, transactions);
-                }
-                for (Element permEl : childElements(assembly, "method-permission")) {
-                    parseMethodPermission(permEl, permissions);
-                }
-                for (Element excludeEl : childElements(assembly, "exclude-list")) {
-                    parseExcludeList(excludeEl, excludes);
-                }
-                for (Element appExEl : childElements(assembly, "application-exception")) {
-                    appExceptions.add(parseApplicationException(appExEl));
-                }
-                for (Element bindingEl : childElements(assembly, "interceptor-binding")) {
-                    interceptorBindings.add(parseInterceptorBinding(bindingEl));
-                }
-            }
-
-            return new EjbJarDescriptor(
-                    sessions, transactions, permissions, excludes, appExceptions, interceptorBindings
-            );
+            return document.getDocumentElement();
         } catch (EJBException ex) {
             throw ex;
         } catch (Exception ex) {
-            throw new EJBException("Failed to parse ejb-jar.xml deployment descriptor", ex);
+            throw new EJBException("Failed to parse " + label + " deployment descriptor", ex);
         }
     }
 
@@ -122,6 +141,16 @@ public final class EjbJarXmlParser {
             };
         }
 
+        ConcurrencyManagementType cmType = null;
+        String cmTypeRaw = childText(sessionEl, "concurrency-management-type");
+        if (cmTypeRaw != null) {
+            cmType = switch (cmTypeRaw.toLowerCase(Locale.ROOT)) {
+                case "bean" -> ConcurrencyManagementType.BEAN;
+                case "container" -> ConcurrencyManagementType.CONTAINER;
+                default -> throw new EJBException("Unsupported <concurrency-management-type> in ejb-jar.xml: " + cmTypeRaw);
+            };
+        }
+
         String runAsRole = null;
         for (Element secId : childElements(sessionEl, "security-identity")) {
             for (Element runAs : childElements(secId, "run-as")) {
@@ -129,7 +158,106 @@ public final class EjbJarXmlParser {
             }
         }
 
-        return new EjbJarDescriptor.SessionBeanXml(ejbName, ejbClass, sessionType, tmType, runAsRole);
+        List<String> businessLocal = new ArrayList<>();
+        for (Element blEl : childElements(sessionEl, "business-local")) {
+            String iface = trimmedText(blEl);
+            if (!iface.isEmpty()) {
+                businessLocal.add(iface);
+            }
+        }
+        String localLegacy = childText(sessionEl, "local");
+        if (localLegacy != null && !businessLocal.contains(localLegacy)) {
+            businessLocal.add(localLegacy);
+        }
+
+        boolean localBean = !childElements(sessionEl, "local-bean").isEmpty();
+
+        String startupRaw = childText(sessionEl, "init-on-startup");
+        Boolean startup = startupRaw != null ? Boolean.valueOf(startupRaw) : null;
+
+        List<String> dependsOn = new ArrayList<>();
+        for (Element depContainer : childElements(sessionEl, "depends-on")) {
+            for (Element depNameEl : childElements(depContainer, "ejb-name")) {
+                String depName = trimmedText(depNameEl);
+                if (!depName.isEmpty()) {
+                    dependsOn.add(depName);
+                }
+            }
+        }
+
+        List<EjbJarDescriptor.MethodSelector> asyncMethods = new ArrayList<>();
+        for (Element asyncEl : childElements(sessionEl, "async-method")) {
+            asyncMethods.add(parseMethodSelector(asyncEl));
+        }
+
+        List<EjbJarDescriptor.EnvEntryXml> envEntries = parseEnvEntries(sessionEl);
+        List<EjbJarDescriptor.EjbLocalRefXml> ejbLocalRefs = parseEjbRefs(sessionEl);
+
+        return new EjbJarDescriptor.SessionBeanXml(
+                ejbName,
+                ejbClass,
+                sessionType,
+                tmType,
+                runAsRole,
+                businessLocal,
+                localBean,
+                startup,
+                dependsOn,
+                cmType,
+                asyncMethods,
+                envEntries,
+                ejbLocalRefs
+        );
+    }
+
+    private static List<EjbJarDescriptor.EnvEntryXml> parseEnvEntries(Element parent) {
+        List<EjbJarDescriptor.EnvEntryXml> out = new ArrayList<>();
+        for (Element el : childElements(parent, "env-entry")) {
+            String name = childText(el, "env-entry-name");
+            String type = childText(el, "env-entry-type");
+            String value = childText(el, "env-entry-value");
+            String[] target = parseInjectionTarget(el);
+            if (name != null || target[0] != null) {
+                out.add(new EjbJarDescriptor.EnvEntryXml(name, type, value, target[0], target[1]));
+            }
+        }
+        return out;
+    }
+
+    private static List<EjbJarDescriptor.EjbLocalRefXml> parseEjbRefs(Element parent) {
+        List<EjbJarDescriptor.EjbLocalRefXml> out = new ArrayList<>();
+        for (Element el : childElements(parent, "ejb-local-ref")) {
+            String name = childText(el, "ejb-ref-name");
+            String local = childText(el, "local");
+            String ejbLink = childText(el, "ejb-link");
+            String lookupName = childText(el, "lookup-name");
+            String[] target = parseInjectionTarget(el);
+            if (name != null || target[0] != null) {
+                out.add(new EjbJarDescriptor.EjbLocalRefXml(name, local, ejbLink, lookupName, target[0], target[1]));
+            }
+        }
+        for (Element el : childElements(parent, "ejb-ref")) {
+            String name = childText(el, "ejb-ref-name");
+            String iface = childText(el, "remote");
+            String ejbLink = childText(el, "ejb-link");
+            String lookupName = childText(el, "lookup-name");
+            String[] target = parseInjectionTarget(el);
+            if (name != null || target[0] != null) {
+                out.add(new EjbJarDescriptor.EjbLocalRefXml(name, iface, ejbLink, lookupName, target[0], target[1]));
+            }
+        }
+        return out;
+    }
+
+    private static String[] parseInjectionTarget(Element parent) {
+        for (Element targetEl : childElements(parent, "injection-target")) {
+            String targetClass = childText(targetEl, "injection-target-class");
+            String targetName = childText(targetEl, "injection-target-name");
+            if (targetClass != null && targetName != null) {
+                return new String[]{targetClass, targetName};
+            }
+        }
+        return new String[]{null, null};
     }
 
     private static void parseContainerTransaction(Element txEl,

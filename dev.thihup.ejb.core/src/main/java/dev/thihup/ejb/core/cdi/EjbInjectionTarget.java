@@ -5,11 +5,14 @@ import dev.thihup.ejb.core.metadata.SessionBeanType;
 import dev.thihup.ejb.core.timer.EjbTimerService;
 import dev.thihup.ejb.core.timer.TimerManager;
 import dev.thihup.ejb.spi.NamingProvider;
+import dev.thihup.ejb.spi.NamingReference;
 import dev.thihup.ejb.spi.TransactionProvider;
 import jakarta.annotation.Resource;
+import jakarta.annotation.Resources;
 import jakarta.ejb.EJB;
 import jakarta.ejb.EJBContext;
 import jakarta.ejb.EJBException;
+import jakarta.ejb.EJBs;
 import jakarta.ejb.SessionContext;
 import jakarta.ejb.TimerService;
 import jakarta.enterprise.context.spi.CreationalContext;
@@ -76,13 +79,14 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
 
         for (Field field : ejbFields) {
             EJB ejb = field.getAnnotation(EJB.class);
-            Object resolved = resolveEjb(ejb, field.getType());
+            Object resolved = resolveEjb(ejb, field.getType(), field.getDeclaringClass(), field.getName());
             bindOptionalEjbEnv(ejb.name(), resolved);
             setField(instance, field, resolved);
         }
         for (Method setter : ejbSetters) {
             EJB ejb = setter.getAnnotation(EJB.class);
-            Object resolved = resolveEjb(ejb, setter.getParameterTypes()[0]);
+            Object resolved = resolveEjb(ejb, setter.getParameterTypes()[0],
+                    setter.getDeclaringClass(), setterPropertyName(setter.getName()));
             bindOptionalEjbEnv(ejb.name(), resolved);
             invokeSetter(instance, setter, resolved);
         }
@@ -146,20 +150,33 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         return delegate.getInjectionPoints();
     }
 
-    private Object resolveEjb(EJB ejb, Class<?> memberType) {
+    private Object resolveEjb(EJB ejb, Class<?> memberType, Class<?> declaringClass, String defaultName) {
         if (!ejb.lookup().isBlank()) {
+            String lookupName = ejb.lookup();
             try {
-                Object lookedUp = namingProvider.lookup(ejb.lookup());
+                Object lookedUp = lookupName.startsWith("java:")
+                        ? namingProvider.lookup(lookupName)
+                        : namingProvider.lookup("java:comp/env/" + lookupName);
                 if (memberType != Object.class && !memberType.isInstance(lookedUp)) {
-                    throw new EJBException("JNDI object at '" + ejb.lookup() + "' is not assignable to " + memberType.getName());
+                    throw new EJBException("JNDI object at '" + lookupName + "' is not assignable to " + memberType.getName());
                 }
                 return lookedUp;
             } catch (NamingException ex) {
-                throw new EJBException("Failed @EJB lookup for '" + ejb.lookup() + "'", ex);
+                throw new EJBException("Failed @EJB lookup for '" + lookupName + "'", ex);
             }
         }
 
         Class<?> viewType = ejb.beanInterface() != Object.class ? ejb.beanInterface() : memberType;
+        if (!ejb.name().isBlank()) {
+            Object bound = tryLookupEnv("java:comp/env/" + ejb.name(), viewType);
+            if (bound != null) {
+                return bound;
+            }
+        }
+        Object boundTarget = tryLookupEnv("java:comp/env/" + declaringClass.getName() + "/" + defaultName, viewType);
+        if (boundTarget != null) {
+            return boundTarget;
+        }
         EjbBeanDescriptor targetDescriptor;
 
         if (!ejb.beanName().isBlank()) {
@@ -187,6 +204,18 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         Object reference = beanManager.getReference(
                 bean, targetDescriptor.beanClass(), beanManager.createCreationalContext(bean));
         return EjbViewProxy.wrapIfInterface(viewType, reference);
+    }
+
+    private Object tryLookupEnv(String name, Class<?> expectedType) {
+        try {
+            Object obj = namingProvider.lookup(name);
+            if (expectedType == Object.class || expectedType.isInstance(obj)) {
+                return obj;
+            }
+        } catch (NamingException ignored) {
+            // Fall back to metadata resolution
+        }
+        return null;
     }
 
     private Object resolveResource(Resource resource, Class<?> memberType, Class<?> declaringClass, String defaultName) {
@@ -254,6 +283,116 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             namingProvider.bind(name, value);
         } catch (NamingException ignored) {
             // Best-effort ENC registration
+        }
+    }
+
+    /**
+     * Binds class-level {@code @EJB/@EJBs} and {@code @Resource/@Resources} declarations
+     * from {@code targetClass} and its superclasses into JNDI ENC ({@code java:comp/env/...}).
+     */
+    public static void bindClassLevelAnnotations(Class<?> targetClass,
+                                                 EjbRegistry registry,
+                                                 BeanManager beanManager,
+                                                 NamingProvider namingProvider,
+                                                 TransactionProvider transactionProvider) throws NamingException {
+        for (Class<?> c = targetClass; c != null && c != Object.class; c = c.getSuperclass()) {
+            EJB singleEjb = c.getAnnotation(EJB.class);
+            if (singleEjb != null) {
+                bindClassLevelEjb(singleEjb, registry, beanManager, namingProvider);
+            }
+            EJBs multiEjb = c.getAnnotation(EJBs.class);
+            if (multiEjb != null) {
+                for (EJB ejb : multiEjb.value()) {
+                    bindClassLevelEjb(ejb, registry, beanManager, namingProvider);
+                }
+            }
+            Resource singleRes = c.getAnnotation(Resource.class);
+            if (singleRes != null) {
+                bindClassLevelResource(singleRes, beanManager, namingProvider, transactionProvider);
+            }
+            Resources multiRes = c.getAnnotation(Resources.class);
+            if (multiRes != null) {
+                for (Resource res : multiRes.value()) {
+                    bindClassLevelResource(res, beanManager, namingProvider, transactionProvider);
+                }
+            }
+        }
+    }
+
+    private static void bindClassLevelEjb(EJB ejb,
+                                          EjbRegistry registry,
+                                          BeanManager beanManager,
+                                          NamingProvider namingProvider) throws NamingException {
+        if (ejb.name().isBlank()) {
+            return;
+        }
+        String jndiName = ejb.name().startsWith("java:") ? ejb.name() : "java:comp/env/" + ejb.name();
+        if (!ejb.lookup().isBlank()) {
+            NamingReference linkRef = () -> {
+                try {
+                    return namingProvider.lookup(ejb.lookup());
+                } catch (NamingException ex) {
+                    throw new EJBException("Failed lookup for class-level @EJB '" + ejb.name() + "'", ex);
+                }
+            };
+            namingProvider.bind(jndiName, linkRef);
+            return;
+        }
+        Class<?> viewType = ejb.beanInterface() != Object.class ? ejb.beanInterface() : null;
+        EjbBeanDescriptor target = null;
+        if (!ejb.beanName().isBlank()) {
+            target = registry.findByName(ejb.beanName()).orElse(null);
+        } else if (viewType != null) {
+            List<EjbBeanDescriptor> matches = registry.allDescriptors().stream()
+                    .filter(d -> d.isValidView(viewType))
+                    .toList();
+            if (matches.size() == 1) {
+                target = matches.get(0);
+            }
+        }
+        if (target == null) {
+            return;
+        }
+        EjbBeanDescriptor resolvedTarget = target;
+        Class<?> resolvedView = viewType != null ? viewType : resolvedTarget.beanClass();
+        NamingReference ref = () -> {
+            Bean<?> bean = beanManager.resolve(beanManager.getBeans(
+                    resolvedTarget.beanClass(), EjbName.Literal.of(resolvedTarget.ejbName())));
+            Object instance = beanManager.getReference(
+                    bean, resolvedTarget.beanClass(), beanManager.createCreationalContext(bean));
+            return EjbViewProxy.wrapIfInterface(resolvedView, instance);
+        };
+        namingProvider.bind(jndiName, ref);
+    }
+
+    private static void bindClassLevelResource(Resource res,
+                                               BeanManager beanManager,
+                                               NamingProvider namingProvider,
+                                               TransactionProvider transactionProvider) throws NamingException {
+        if (res.name().isBlank()) {
+            return;
+        }
+        String jndiName = res.name().startsWith("java:") ? res.name() : "java:comp/env/" + res.name();
+        Class<?> type = res.type();
+        if (SessionContext.class.isAssignableFrom(type) || type == EJBContext.class) {
+            Bean<?> bean = beanManager.resolve(beanManager.getBeans(SessionContext.class));
+            namingProvider.bind(jndiName, beanManager.getReference(
+                    bean, SessionContext.class, beanManager.createCreationalContext(bean)));
+        } else if (type == UserTransaction.class) {
+            namingProvider.bind(jndiName, transactionProvider.getUserTransaction());
+        } else if (type == TimerService.class) {
+            Bean<?> bean = beanManager.resolve(beanManager.getBeans(TimerService.class));
+            namingProvider.bind(jndiName, beanManager.getReference(
+                    bean, TimerService.class, beanManager.createCreationalContext(bean)));
+        } else if (!res.lookup().isBlank()) {
+            NamingReference ref = () -> {
+                try {
+                    return namingProvider.lookup(res.lookup());
+                } catch (NamingException ex) {
+                    throw new EJBException("Failed lookup for class-level @Resource '" + res.name() + "'", ex);
+                }
+            };
+            namingProvider.bind(jndiName, ref);
         }
     }
 

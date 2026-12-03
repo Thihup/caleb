@@ -1,6 +1,8 @@
 package dev.thihup.ejb.tck.arquillian;
 
 import dev.thihup.ejb.core.cdi.EjbInjectionTarget;
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import jakarta.enterprise.context.control.RequestContextController;
 import jakarta.enterprise.context.spi.CreationalContext;
 import jakarta.enterprise.inject.spi.AnnotatedType;
@@ -16,7 +18,11 @@ import org.jboss.arquillian.container.test.spi.command.CommandCallback;
 import org.jboss.arquillian.test.spi.TestMethodExecutor;
 import org.jboss.arquillian.test.spi.TestResult;
 
+import java.lang.annotation.Annotation;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * In-JVM Arquillian {@link Protocol} registered under {@code "javatest"} so official EJB TCK
@@ -118,6 +124,17 @@ public class JakartaBeansLiteProtocol implements Protocol<JakartaBeansLiteProtoc
                                                             X testInstance) {
         @SuppressWarnings("unchecked")
         Class<X> testClass = (Class<X>) testInstance.getClass();
+        try {
+            EjbInjectionTarget.bindClassLevelAnnotations(
+                    testClass,
+                    deployment.registry(),
+                    beanManager,
+                    deployment.namingProvider(),
+                    deployment.transactionProvider()
+            );
+        } catch (Exception ex) {
+            throw new IllegalStateException("Failed to bind class-level @EJB/@Resource on " + testClass.getName(), ex);
+        }
         AnnotatedType<X> annotatedType = beanManager.createAnnotatedType(testClass);
         InjectionTarget<X> delegate = beanManager.getInjectionTargetFactory(annotatedType).createInjectionTarget(null);
         EjbInjectionTarget<X> ejbTarget = new EjbInjectionTarget<>(
@@ -130,8 +147,36 @@ public class JakartaBeansLiteProtocol implements Protocol<JakartaBeansLiteProtoc
         );
         CreationalContext<X> creationalContext = beanManager.createCreationalContext(null);
         ejbTarget.inject(testInstance, creationalContext);
-        ejbTarget.postConstruct(testInstance);
+        try {
+            ejbTarget.postConstruct(testInstance);
+        } catch (RuntimeException ex) {
+            invokeLifecycleReflectively(testInstance, PostConstruct.class);
+        }
         return new InvocationHolder<>(ejbTarget, testInstance, creationalContext);
+    }
+
+    private static void invokeLifecycleReflectively(Object instance, Class<? extends Annotation> annotation) {
+        List<Class<?>> hierarchy = new ArrayList<>();
+        for (Class<?> c = instance.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            hierarchy.add(0, c);
+        }
+        for (Class<?> c : hierarchy) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.isAnnotationPresent(annotation) && m.getParameterCount() == 0) {
+                    try {
+                        m.setAccessible(true);
+                        m.invoke(instance);
+                    } catch (InvocationTargetException ex) {
+                        Throwable cause = ex.getCause();
+                        throw new IllegalStateException(
+                                "Lifecycle method failed: " + c.getName() + "." + m.getName(), cause);
+                    } catch (IllegalAccessException ex) {
+                        throw new IllegalStateException(
+                                "Cannot access lifecycle method: " + c.getName() + "." + m.getName(), ex);
+                    }
+                }
+            }
+        }
     }
 
     private static final class InvocationHolder<X> {
@@ -149,7 +194,11 @@ public class JakartaBeansLiteProtocol implements Protocol<JakartaBeansLiteProtoc
 
         private void dispose() {
             try {
-                injectionTarget.preDestroy(instance);
+                try {
+                    injectionTarget.preDestroy(instance);
+                } catch (RuntimeException ex) {
+                    invokeLifecycleReflectively(instance, PreDestroy.class);
+                }
             } finally {
                 creationalContext.release();
             }

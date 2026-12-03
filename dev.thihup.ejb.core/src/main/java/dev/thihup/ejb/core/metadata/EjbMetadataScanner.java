@@ -50,6 +50,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.Future;
@@ -73,10 +74,12 @@ public final class EjbMetadataScanner {
         Stateful stateful = beanClass.getAnnotation(Stateful.class);
         Singleton singleton = beanClass.getAnnotation(Singleton.class);
 
+        EjbJarDescriptor.SessionBeanXml xmlByClass = effectiveXml.findSessionBeanByClass(beanClass).orElse(null);
+
         int kindCount = (stateless != null ? 1 : 0)
                 + (stateful != null ? 1 : 0)
                 + (singleton != null ? 1 : 0);
-        if (kindCount == 0) {
+        if (kindCount == 0 && xmlByClass == null) {
             return Optional.empty();
         }
         if (kindCount > 1) {
@@ -87,31 +90,50 @@ public final class EjbMetadataScanner {
         validateLiteConstraints(beanClass);
 
         SessionBeanType type;
-        String rawName;
+        String rawName = null;
         if (stateless != null) {
             type = SessionBeanType.STATELESS;
             rawName = stateless.name();
         } else if (stateful != null) {
             type = SessionBeanType.STATEFUL;
             rawName = stateful.name();
-        } else {
+        } else if (singleton != null) {
             type = SessionBeanType.SINGLETON;
             rawName = singleton.name();
+        } else if (xmlByClass.sessionType() != null) {
+            type = switch (xmlByClass.sessionType().toLowerCase(Locale.ROOT)) {
+                case "stateless" -> SessionBeanType.STATELESS;
+                case "stateful" -> SessionBeanType.STATEFUL;
+                case "singleton" -> SessionBeanType.SINGLETON;
+                default -> throw new EJBException("Unsupported <session-type> '" + xmlByClass.sessionType()
+                        + "' for class " + beanClass.getName());
+            };
+        } else {
+            return Optional.empty();
         }
 
         String ejbName = (rawName == null || rawName.isBlank()) ? beanClass.getSimpleName() : rawName;
-        EjbJarDescriptor.SessionBeanXml sessionXml = effectiveXml.findSessionBean(ejbName, beanClass).orElse(null);
+        EjbJarDescriptor.SessionBeanXml sessionXml = effectiveXml.findSessionBean(ejbName, beanClass).orElse(xmlByClass);
         if (sessionXml != null && sessionXml.ejbName() != null) {
             ejbName = sessionXml.ejbName();
         }
 
         boolean startup = findClassAnnotation(beanClass, Startup.class) != null;
+        if (sessionXml != null && sessionXml.startup() != null) {
+            startup = sessionXml.startup();
+        }
 
         DependsOn dependsOnAnn = findClassAnnotation(beanClass, DependsOn.class);
         List<String> dependsOn = dependsOnAnn != null ? List.of(dependsOnAnn.value()) : List.of();
+        if (sessionXml != null && !sessionXml.dependsOn().isEmpty()) {
+            dependsOn = sessionXml.dependsOn();
+        }
 
         ConcurrencyManagement cmAnn = findClassAnnotation(beanClass, ConcurrencyManagement.class);
         ConcurrencyManagementType cmType = cmAnn != null ? cmAnn.value() : ConcurrencyManagementType.CONTAINER;
+        if (sessionXml != null && sessionXml.concurrencyManagement() != null) {
+            cmType = sessionXml.concurrencyManagement();
+        }
 
         Lock lockAnn = findClassAnnotation(beanClass, Lock.class);
         LockType defaultLock = lockAnn != null ? lockAnn.value() : LockType.WRITE;
@@ -129,8 +151,23 @@ public final class EjbMetadataScanner {
         TransactionAttribute taAnn = findClassAnnotation(beanClass, TransactionAttribute.class);
         TransactionAttributeType defaultTa = taAnn != null ? taAnn.value() : TransactionAttributeType.REQUIRED;
 
-        List<Class<?>> localInterfaces = discoverLocalInterfaces(beanClass);
-        boolean noInterfaceView = beanClass.isAnnotationPresent(LocalBean.class) || localInterfaces.isEmpty();
+        List<Class<?>> localInterfaces = new ArrayList<>(discoverLocalInterfaces(beanClass));
+        if (sessionXml != null) {
+            ClassLoader cl = beanClass.getClassLoader();
+            for (String ifaceName : sessionXml.businessLocal()) {
+                try {
+                    Class<?> iface = Class.forName(ifaceName, false, cl);
+                    if (!localInterfaces.contains(iface)) {
+                        localInterfaces.add(iface);
+                    }
+                } catch (ClassNotFoundException ex) {
+                    throw new EJBException("Business local interface '" + ifaceName + "' not found for bean " + ejbName, ex);
+                }
+            }
+        }
+        boolean noInterfaceView = beanClass.isAnnotationPresent(LocalBean.class)
+                || (sessionXml != null && sessionXml.localBean())
+                || localInterfaces.isEmpty();
 
         EjbBeanDescriptor.StatefulMetadata statefulMetadata = null;
         if (type == SessionBeanType.STATEFUL) {
@@ -139,6 +176,8 @@ public final class EjbMetadataScanner {
 
         EjbBeanDescriptor.TimerMetadata timerMetadata = scanTimerMetadata(beanClass, type);
         EjbBeanDescriptor.SecurityMetadata securityMetadata = scanSecurityMetadata(beanClass, ejbName, sessionXml, effectiveXml);
+        List<EjbJarDescriptor.MethodSelector> xmlAsyncMethods =
+                sessionXml != null ? sessionXml.asyncMethods() : List.of();
 
         return Optional.of(new EjbBeanDescriptor(
                 beanClass,
@@ -158,7 +197,8 @@ public final class EjbMetadataScanner {
                 timerMetadata,
                 securityMetadata,
                 effectiveXml.containerTransactionsFor(ejbName),
-                effectiveXml.applicationExceptions()
+                effectiveXml.applicationExceptions(),
+                xmlAsyncMethods
         ));
     }
 
@@ -369,7 +409,7 @@ public final class EjbMetadataScanner {
         }
 
         EjbBeanDescriptor.StatefulMetadata metadata = new EjbBeanDescriptor.StatefulMetadata(
-                statefulAnn.passivationCapable(),
+                statefulAnn == null || statefulAnn.passivationCapable(),
                 timeoutNanos,
                 List.copyOf(prePassivate),
                 List.copyOf(postActivate),
