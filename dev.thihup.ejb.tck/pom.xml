@@ -16,8 +16,20 @@
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
-        <tck.version>4.0.1</tck.version>
+        <tck.version>11.0.3</tck.version>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>jakarta.tck</groupId>
+                <artifactId>artifacts-bom</artifactId>
+                <version>${tck.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <dependency>
@@ -29,26 +41,43 @@
             <artifactId>dev.thihup.ejb.servlet</artifactId>
         </dependency>
         <dependency>
+            <groupId>jakarta.tck</groupId>
+            <artifactId>ejb32</artifactId>
+            <version>${tck.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
             <groupId>org.jboss.weld.se</groupId>
             <artifactId>weld-se-core</artifactId>
             <scope>test</scope>
         </dependency>
         <dependency>
-            <groupId>jakarta.tck</groupId>
-            <artifactId>sigtest-maven-plugin</artifactId>
-            <version>2.3</version>
+            <groupId>org.jboss.arquillian.junit5</groupId>
+            <artifactId>arquillian-junit5-container</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jboss.arquillian.container</groupId>
+            <artifactId>arquillian-container-spi</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jboss.arquillian.core</groupId>
+            <artifactId>arquillian-core-spi</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jboss.arquillian.test</groupId>
+            <artifactId>arquillian-test-spi</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>
 
-    <!--
-      NOTE: To run the official Jakarta Enterprise Beans 4.0 Lite TCK subset:
-      Download the Jakarta EE 10 / Enterprise Beans 4.0 TCK bundle from:
-        https://jakarta.ee/specifications/enterprise-beans/4.0/
-        (e.g. https://download.eclipse.org/ee4j/jakartaee10/promoted/eftl/jakarta-enterprise-beans-tck-4.0.x.zip)
-      Configure the EJB Lite subset (ejb30/lite & ejb32/lite) against an embedded Servlet+CDI container
-      (such as Piranha Embedded + Weld + dev.thihup.ejb.core + dev.thihup.ejb.servlet) or Arquillian Weld SE.
-    -->
     <build>
         <plugins>
             <plugin>
@@ -56,7 +85,8 @@
                 <artifactId>maven-compiler-plugin</artifactId>
                 <configuration>
                     <compilerArgs>
-                        <arg>-Xlint:none</arg>
+                        <arg>-Xlint:all</arg>
+                        <arg>-Werror</arg>
                     </compilerArgs>
                 </configuration>
             </plugin>
@@ -64,9 +94,14 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <configuration>
-                    <includes>
-                        <include>**/*IT.java</include>
-                    </includes>
+                    <useModulePath>false</useModulePath>
+                    <dependenciesToScan>
+                        <dependency>jakarta.tck:ejb30</dependency>
+                        <dependency>jakarta.tck:ejb32</dependency>
+                    </dependenciesToScan>
+                    <systemPropertyVariables>
+                        <java.naming.factory.initial>dev.thihup.ejb.tck.arquillian.JakartaBeansLiteInitialContextFactory</java.naming.factory.initial>
+                    </systemPropertyVariables>
                 </configuration>
             </plugin>
         </plugins>

@@ -36,10 +36,11 @@ This file captures the architecture, invariants, build/test commands, and the fu
   ```powershell
   mvn --no-transfer-progress test -Pcoverage ; mvn jacoco:report@report -Pcoverage -pl dev.thihup.ejb.spi,dev.thihup.ejb.core,dev.thihup.ejb.servlet
   ```
-- **TCK Profile:**
+- **TCK Profile (Official EJB 4.0 Lite TCK via embedded Arquillian):**
   ```powershell
-  mvn --no-transfer-progress verify -Ptck
+  mvn --no-transfer-progress -Ptck -pl dev.thihup.ejb.tck -am test "-Dtest=com.sun.ts.tests.ejb30.lite.**.*EjbliteservletTest,com.sun.ts.tests.ejb32.lite.**.*EjbliteservletTest" "-Dsurefire.failIfNoSpecifiedTests=false"
   ```
+  - Verified initial 5-suite batch (38/38 passed): `ejb30.lite.appexception.singleton.annotated` (15), `ejb30.lite.basic.singleton` (7), `ejb30.lite.basic.stateful` (7), `ejb30.lite.basic.stateless` (7), `ejb32.lite.timer.basic.concurrency` (2).
 - **Maven Central Dry-Run:**
   ```powershell
   mvn --no-transfer-progress --batch-mode verify -P release
@@ -97,8 +98,9 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 - [x] Interceptor ordering & `@AroundTimeout`, `@ExcludeClassInterceptors`, `@ExcludeDefaultInterceptors`.
 - [x] XML StAX/DOM parser for `META-INF/ejb-jar.xml` and `WEB-INF/ejb-jar.xml` (via `DeploymentDescriptorProvider`) overriding/augmenting annotations (`assembly-descriptor`, `container-transaction`, `method-permission`, `exclude-list`, `application-exception`, `interceptor-binding`).
 
-### Phase 8: EJB 4.0 Lite TCK Certification & EJB 4.1 Upgrade
-- [ ] Integrate official Jakarta Enterprise Beans 4.0 TCK (`ejb30`/`ejb32` Lite subset) in `dev.thihup.ejb.tck` and resolve all spec edge cases.
+### Phase 8: EJB 4.0 Lite TCK Certification & EJB 4.1 Upgrade *(In Progress)*
+- [x] Integrate official Jakarta Enterprise Beans 4.0 TCK (`jakarta.tck:ejb30:11.0.3` / `jakarta.tck:ejb32:11.0.3`) in `dev.thihup.ejb.tck` via embedded Arquillian (`JakartaBeansLiteContainer` + `javatest` protocol).
+- [ ] Run full EJB 4.0 Lite TCK sweep (`*EjbliteservletTest`) and resolve all remaining spec edge cases.
 - [ ] Create EJB 4.1 Lite milestone/branch (upgrade to `jakarta.ejb:jakarta.ejb-api:4.1.x`, CDI 4.1, remove any remaining `SecurityManager` wording/assumptions, target Java 17/21 baseline per Jakarta EE 12).
 
 ---

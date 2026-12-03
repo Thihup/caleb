@@ -135,8 +135,22 @@ public class EjbSessionContext implements SessionContext {
         }
         try {
             return namingProvider.lookup(name);
-        } catch (NamingException ex) {
-            throw new IllegalArgumentException("JNDI lookup failed for name: " + name, ex);
+        } catch (NamingException primaryEx) {
+            if (!name.startsWith("java:")) {
+                String normalized = name.startsWith("/") ? name.substring(1) : name;
+                for (String candidate : new String[]{
+                        "java:comp/env/" + normalized,
+                        "java:comp/" + normalized,
+                        "java:module/" + normalized
+                }) {
+                    try {
+                        return namingProvider.lookup(candidate);
+                    } catch (NamingException ignored) {
+                        // Try next namespace candidate
+                    }
+                }
+            }
+            throw new IllegalArgumentException("JNDI lookup failed for name: " + name, primaryEx);
         }
     }
 

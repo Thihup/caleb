@@ -47,6 +47,7 @@ import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
@@ -104,28 +105,28 @@ public final class EjbMetadataScanner {
             ejbName = sessionXml.ejbName();
         }
 
-        boolean startup = beanClass.isAnnotationPresent(Startup.class);
+        boolean startup = findClassAnnotation(beanClass, Startup.class) != null;
 
-        DependsOn dependsOnAnn = beanClass.getAnnotation(DependsOn.class);
+        DependsOn dependsOnAnn = findClassAnnotation(beanClass, DependsOn.class);
         List<String> dependsOn = dependsOnAnn != null ? List.of(dependsOnAnn.value()) : List.of();
 
-        ConcurrencyManagement cmAnn = beanClass.getAnnotation(ConcurrencyManagement.class);
+        ConcurrencyManagement cmAnn = findClassAnnotation(beanClass, ConcurrencyManagement.class);
         ConcurrencyManagementType cmType = cmAnn != null ? cmAnn.value() : ConcurrencyManagementType.CONTAINER;
 
-        Lock lockAnn = beanClass.getAnnotation(Lock.class);
+        Lock lockAnn = findClassAnnotation(beanClass, Lock.class);
         LockType defaultLock = lockAnn != null ? lockAnn.value() : LockType.WRITE;
 
-        AccessTimeout timeoutAnn = beanClass.getAnnotation(AccessTimeout.class);
+        AccessTimeout timeoutAnn = findClassAnnotation(beanClass, AccessTimeout.class);
         long timeoutVal = timeoutAnn != null ? timeoutAnn.value() : -1L;
         TimeUnit timeoutUnit = timeoutAnn != null ? timeoutAnn.unit() : TimeUnit.MILLISECONDS;
 
-        TransactionManagement tmAnn = beanClass.getAnnotation(TransactionManagement.class);
+        TransactionManagement tmAnn = findClassAnnotation(beanClass, TransactionManagement.class);
         TransactionManagementType tmType = tmAnn != null ? tmAnn.value() : TransactionManagementType.CONTAINER;
         if (sessionXml != null && sessionXml.transactionManagement() != null) {
             tmType = sessionXml.transactionManagement();
         }
 
-        TransactionAttribute taAnn = beanClass.getAnnotation(TransactionAttribute.class);
+        TransactionAttribute taAnn = findClassAnnotation(beanClass, TransactionAttribute.class);
         TransactionAttributeType defaultTa = taAnn != null ? taAnn.value() : TransactionAttributeType.REQUIRED;
 
         List<Class<?>> localInterfaces = discoverLocalInterfaces(beanClass);
@@ -291,12 +292,48 @@ public final class EjbMetadataScanner {
         List<Method> methods = new ArrayList<>();
         for (Class<?> current : hierarchy) {
             for (Method method : current.getDeclaredMethods()) {
-                if (!method.isSynthetic() && !method.isBridge()) {
+                if (method.isSynthetic() || method.isBridge()) {
+                    continue;
+                }
+                int overriddenIdx = -1;
+                for (int i = 0; i < methods.size(); i++) {
+                    if (isOverriddenBy(methods.get(i), method)) {
+                        overriddenIdx = i;
+                        break;
+                    }
+                }
+                if (overriddenIdx >= 0) {
+                    methods.set(overriddenIdx, method);
+                } else {
                     methods.add(method);
                 }
             }
         }
         return methods;
+    }
+
+    private static boolean isOverriddenBy(Method superMethod, Method subMethod) {
+        if (Modifier.isPrivate(superMethod.getModifiers()) || Modifier.isStatic(superMethod.getModifiers())) {
+            return false;
+        }
+        if (!superMethod.getName().equals(subMethod.getName())
+                || !Arrays.equals(superMethod.getParameterTypes(), subMethod.getParameterTypes())) {
+            return false;
+        }
+        if (Modifier.isPublic(superMethod.getModifiers()) || Modifier.isProtected(superMethod.getModifiers())) {
+            return true;
+        }
+        return superMethod.getDeclaringClass().getPackageName().equals(subMethod.getDeclaringClass().getPackageName());
+    }
+
+    private static <A extends Annotation> A findClassAnnotation(Class<?> beanClass, Class<A> annotation) {
+        for (Class<?> current = beanClass; current != null && current != Object.class; current = current.getSuperclass()) {
+            A ann = current.getAnnotation(annotation);
+            if (ann != null) {
+                return ann;
+            }
+        }
+        return null;
     }
 
     private static EjbBeanDescriptor.StatefulMetadata scanStatefulMetadata(
@@ -352,16 +389,10 @@ public final class EjbMetadataScanner {
     }
 
     private static List<Method> findAnnotatedMethods(Class<?> beanClass, Class<? extends Annotation> annotation) {
-        List<Class<?>> hierarchy = new ArrayList<>();
-        for (Class<?> current = beanClass; current != null && current != Object.class; current = current.getSuperclass()) {
-            hierarchy.add(0, current);
-        }
         List<Method> found = new ArrayList<>();
-        for (Class<?> current : hierarchy) {
-            for (Method method : current.getDeclaredMethods()) {
-                if (method.isAnnotationPresent(annotation)) {
-                    found.add(method);
-                }
+        for (Method method : allHierarchyDeclaredMethods(beanClass)) {
+            if (method.isAnnotationPresent(annotation)) {
+                found.add(method);
             }
         }
         return found;
