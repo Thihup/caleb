@@ -55,10 +55,25 @@ public final class EjbJarXmlParser {
         List<EjbJarDescriptor.ExcludeListMethodXml> excludes = new ArrayList<>();
         List<EjbJarDescriptor.ApplicationExceptionXml> appExceptions = new ArrayList<>();
         List<EjbJarDescriptor.InterceptorBindingXml> interceptorBindings = new ArrayList<>();
+        List<EjbJarDescriptor.InterceptorDefXml> interceptorDefs = new ArrayList<>();
 
         for (Element enterpriseBeans : childElements(root, "enterprise-beans")) {
             for (Element sessionEl : childElements(enterpriseBeans, "session")) {
                 sessions.add(parseSessionBean(sessionEl));
+            }
+        }
+
+        for (Element interceptorsEl : childElements(root, "interceptors")) {
+            for (Element interceptorEl : childElements(interceptorsEl, "interceptor")) {
+                String cls = childText(interceptorEl, "interceptor-class");
+                if (cls != null) {
+                    interceptorDefs.add(new EjbJarDescriptor.InterceptorDefXml(
+                            cls,
+                            parseInterceptorMethods(interceptorEl, "around-invoke"),
+                            parseInterceptorMethods(interceptorEl, "post-construct"),
+                            parseInterceptorMethods(interceptorEl, "pre-destroy")
+                    ));
+                }
             }
         }
 
@@ -81,7 +96,8 @@ public final class EjbJarXmlParser {
         }
 
         return new EjbJarDescriptor(
-                sessions, transactions, permissions, excludes, appExceptions, interceptorBindings, List.of(), List.of()
+                sessions, transactions, permissions, excludes, appExceptions, interceptorBindings,
+                List.of(), List.of(), List.of(), interceptorDefs
         );
     }
 
@@ -95,8 +111,10 @@ public final class EjbJarXmlParser {
         }
         List<EjbJarDescriptor.EnvEntryXml> envEntries = parseEnvEntries(root);
         List<EjbJarDescriptor.EjbLocalRefXml> ejbLocalRefs = parseEjbRefs(root);
+        List<EjbJarDescriptor.ResourceRefXml> resourceRefs = parseResourceRefs(root);
         return new EjbJarDescriptor(
-                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), envEntries, ejbLocalRefs
+                List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+                envEntries, ejbLocalRefs, resourceRefs
         );
     }
 
@@ -192,6 +210,55 @@ public final class EjbJarXmlParser {
 
         List<EjbJarDescriptor.EnvEntryXml> envEntries = parseEnvEntries(sessionEl);
         List<EjbJarDescriptor.EjbLocalRefXml> ejbLocalRefs = parseEjbRefs(sessionEl);
+        List<EjbJarDescriptor.ResourceRefXml> resourceRefs = parseResourceRefs(sessionEl);
+
+        List<EjbJarDescriptor.RemoveMethodXml> removeMethods = new ArrayList<>();
+        for (Element rmEl : childElements(sessionEl, "remove-method")) {
+            List<Element> beanMethods = childElements(rmEl, "bean-method");
+            if (!beanMethods.isEmpty()) {
+                EjbJarDescriptor.MethodSelector selector = parseMethodSelector(beanMethods.get(0));
+                String retainRaw = childText(rmEl, "retain-if-exception");
+                boolean retain = retainRaw != null && Boolean.parseBoolean(retainRaw);
+                removeMethods.add(new EjbJarDescriptor.RemoveMethodXml(selector, retain));
+            }
+        }
+
+        List<EjbJarDescriptor.InterceptorMethodXml> aroundInvokeMethods =
+                parseInterceptorMethods(sessionEl, "around-invoke");
+        String afterBeginMethod = parseNamedMethodName(sessionEl, "after-begin-method");
+        String beforeCompletionMethod = parseNamedMethodName(sessionEl, "before-completion-method");
+        String afterCompletionMethod = parseNamedMethodName(sessionEl, "after-completion-method");
+
+        EjbJarDescriptor.AccessTimeoutXml accessTimeout = null;
+        List<Element> atEls = childElements(sessionEl, "access-timeout");
+        if (!atEls.isEmpty()) {
+            accessTimeout = parseAccessTimeout(atEls.get(0));
+        }
+
+        List<EjbJarDescriptor.ConcurrentMethodXml> concurrentMethods = new ArrayList<>();
+        for (Element cmEl : childElements(sessionEl, "concurrent-method")) {
+            List<Element> methods = childElements(cmEl, "method");
+            if (methods.isEmpty()) {
+                continue;
+            }
+            EjbJarDescriptor.MethodSelector selector = parseMethodSelector(methods.get(0));
+            String lockRaw = childText(cmEl, "lock");
+            jakarta.ejb.LockType lockType = null;
+            if (lockRaw != null) {
+                lockType = "read".equalsIgnoreCase(lockRaw) ? jakarta.ejb.LockType.READ : jakarta.ejb.LockType.WRITE;
+            }
+            EjbJarDescriptor.AccessTimeoutXml methodAt = null;
+            List<Element> cmAtEls = childElements(cmEl, "access-timeout");
+            if (!cmAtEls.isEmpty()) {
+                methodAt = parseAccessTimeout(cmAtEls.get(0));
+            }
+            concurrentMethods.add(new EjbJarDescriptor.ConcurrentMethodXml(selector, lockType, methodAt));
+        }
+
+        List<EjbJarDescriptor.InterceptorMethodXml> postConstructMethods =
+                parseInterceptorMethods(sessionEl, "post-construct");
+        List<EjbJarDescriptor.InterceptorMethodXml> preDestroyMethods =
+                parseInterceptorMethods(sessionEl, "pre-destroy");
 
         return new EjbJarDescriptor.SessionBeanXml(
                 ejbName,
@@ -206,8 +273,49 @@ public final class EjbJarXmlParser {
                 cmType,
                 asyncMethods,
                 envEntries,
-                ejbLocalRefs
+                ejbLocalRefs,
+                resourceRefs,
+                removeMethods,
+                aroundInvokeMethods,
+                afterBeginMethod,
+                beforeCompletionMethod,
+                afterCompletionMethod,
+                accessTimeout,
+                concurrentMethods,
+                postConstructMethods,
+                preDestroyMethods
         );
+    }
+
+    private static EjbJarDescriptor.AccessTimeoutXml parseAccessTimeout(Element atEl) {
+        String timeoutRaw = childText(atEl, "timeout");
+        if (timeoutRaw == null) {
+            return null;
+        }
+        long timeout = Long.parseLong(timeoutRaw);
+        String unitRaw = childText(atEl, "unit");
+        java.util.concurrent.TimeUnit unit = java.util.concurrent.TimeUnit.MILLISECONDS;
+        if (unitRaw != null) {
+            unit = switch (unitRaw.toLowerCase(Locale.ROOT)) {
+                case "days" -> java.util.concurrent.TimeUnit.DAYS;
+                case "hours" -> java.util.concurrent.TimeUnit.HOURS;
+                case "minutes" -> java.util.concurrent.TimeUnit.MINUTES;
+                case "seconds" -> java.util.concurrent.TimeUnit.SECONDS;
+                case "milliseconds" -> java.util.concurrent.TimeUnit.MILLISECONDS;
+                case "microseconds" -> java.util.concurrent.TimeUnit.MICROSECONDS;
+                case "nanoseconds" -> java.util.concurrent.TimeUnit.NANOSECONDS;
+                default -> java.util.concurrent.TimeUnit.MILLISECONDS;
+            };
+        }
+        return new EjbJarDescriptor.AccessTimeoutXml(timeout, unit);
+    }
+
+    private static String parseNamedMethodName(Element parent, String tagName) {
+        List<Element> els = childElements(parent, tagName);
+        if (els.isEmpty()) {
+            return null;
+        }
+        return childText(els.get(0), "method-name");
     }
 
     private static List<EjbJarDescriptor.EnvEntryXml> parseEnvEntries(Element parent) {
@@ -215,10 +323,11 @@ public final class EjbJarXmlParser {
         for (Element el : childElements(parent, "env-entry")) {
             String name = childText(el, "env-entry-name");
             String type = childText(el, "env-entry-type");
-            String value = childText(el, "env-entry-value");
-            String[] target = parseInjectionTarget(el);
-            if (name != null || target[0] != null) {
-                out.add(new EjbJarDescriptor.EnvEntryXml(name, type, value, target[0], target[1]));
+            String value = rawChildText(el, "env-entry-value");
+            String lookupName = childText(el, "lookup-name");
+            List<EjbJarDescriptor.InjectionTargetXml> targets = parseInjectionTargets(el);
+            if (name != null || !targets.isEmpty()) {
+                out.add(new EjbJarDescriptor.EnvEntryXml(name, type, value, lookupName, targets));
             }
         }
         return out;
@@ -231,9 +340,9 @@ public final class EjbJarXmlParser {
             String local = childText(el, "local");
             String ejbLink = childText(el, "ejb-link");
             String lookupName = childText(el, "lookup-name");
-            String[] target = parseInjectionTarget(el);
-            if (name != null || target[0] != null) {
-                out.add(new EjbJarDescriptor.EjbLocalRefXml(name, local, ejbLink, lookupName, target[0], target[1]));
+            List<EjbJarDescriptor.InjectionTargetXml> targets = parseInjectionTargets(el);
+            if (name != null || !targets.isEmpty()) {
+                out.add(new EjbJarDescriptor.EjbLocalRefXml(name, local, ejbLink, lookupName, targets));
             }
         }
         for (Element el : childElements(parent, "ejb-ref")) {
@@ -241,23 +350,47 @@ public final class EjbJarXmlParser {
             String iface = childText(el, "remote");
             String ejbLink = childText(el, "ejb-link");
             String lookupName = childText(el, "lookup-name");
-            String[] target = parseInjectionTarget(el);
-            if (name != null || target[0] != null) {
-                out.add(new EjbJarDescriptor.EjbLocalRefXml(name, iface, ejbLink, lookupName, target[0], target[1]));
+            List<EjbJarDescriptor.InjectionTargetXml> targets = parseInjectionTargets(el);
+            if (name != null || !targets.isEmpty()) {
+                out.add(new EjbJarDescriptor.EjbLocalRefXml(name, iface, ejbLink, lookupName, targets));
             }
         }
         return out;
     }
 
-    private static String[] parseInjectionTarget(Element parent) {
+    private static List<EjbJarDescriptor.ResourceRefXml> parseResourceRefs(Element parent) {
+        List<EjbJarDescriptor.ResourceRefXml> out = new ArrayList<>();
+        for (Element el : childElements(parent, "resource-env-ref")) {
+            String name = childText(el, "resource-env-ref-name");
+            String type = childText(el, "resource-env-ref-type");
+            String lookupName = childText(el, "lookup-name");
+            List<EjbJarDescriptor.InjectionTargetXml> targets = parseInjectionTargets(el);
+            if (name != null || !targets.isEmpty()) {
+                out.add(new EjbJarDescriptor.ResourceRefXml(name, type, lookupName, targets));
+            }
+        }
+        for (Element el : childElements(parent, "resource-ref")) {
+            String name = childText(el, "res-ref-name");
+            String type = childText(el, "res-type");
+            String lookupName = childText(el, "lookup-name");
+            List<EjbJarDescriptor.InjectionTargetXml> targets = parseInjectionTargets(el);
+            if (name != null || !targets.isEmpty()) {
+                out.add(new EjbJarDescriptor.ResourceRefXml(name, type, lookupName, targets));
+            }
+        }
+        return out;
+    }
+
+    private static List<EjbJarDescriptor.InjectionTargetXml> parseInjectionTargets(Element parent) {
+        List<EjbJarDescriptor.InjectionTargetXml> targets = new ArrayList<>();
         for (Element targetEl : childElements(parent, "injection-target")) {
             String targetClass = childText(targetEl, "injection-target-class");
             String targetName = childText(targetEl, "injection-target-name");
             if (targetClass != null && targetName != null) {
-                return new String[]{targetClass, targetName};
+                targets.add(new EjbJarDescriptor.InjectionTargetXml(targetClass, targetName));
             }
         }
-        return new String[]{null, null};
+        return targets;
     }
 
     private static void parseContainerTransaction(Element txEl,
@@ -311,7 +444,9 @@ public final class EjbJarXmlParser {
                 classes.add(cls);
             }
         }
+        boolean totalOrder = false;
         for (Element orderEl : childElements(bindingEl, "interceptor-order")) {
+            totalOrder = true;
             for (Element clsEl : childElements(orderEl, "interceptor-class")) {
                 String cls = trimmedText(clsEl);
                 if (!cls.isEmpty()) {
@@ -326,7 +461,25 @@ public final class EjbJarXmlParser {
 
         List<Element> methods = childElements(bindingEl, "method");
         EjbJarDescriptor.MethodSelector selector = methods.isEmpty() ? null : parseMethodSelector(methods.get(0));
-        return new EjbJarDescriptor.InterceptorBindingXml(ejbName, classes, selector, excludeDefault, excludeClass);
+        return new EjbJarDescriptor.InterceptorBindingXml(ejbName, classes, selector, excludeDefault, excludeClass, totalOrder);
+    }
+
+    private static List<EjbJarDescriptor.InterceptorMethodXml> parseInterceptorMethods(Element parent, String tagName) {
+        List<EjbJarDescriptor.InterceptorMethodXml> out = new ArrayList<>();
+        for (Element el : childElements(parent, tagName)) {
+            String cls = childText(el, "class");
+            if (cls == null) {
+                cls = childText(el, "lifecycle-callback-class");
+            }
+            String methodName = childText(el, "method-name");
+            if (methodName == null) {
+                methodName = childText(el, "lifecycle-callback-method");
+            }
+            if (methodName != null) {
+                out.add(new EjbJarDescriptor.InterceptorMethodXml(cls, methodName));
+            }
+        }
+        return out;
     }
 
     private static EjbJarDescriptor.MethodSelector parseMethodSelector(Element methodEl) {
@@ -385,6 +538,15 @@ public final class EjbJarXmlParser {
         }
         String text = trimmedText(els.get(0));
         return text.isEmpty() ? null : text;
+    }
+
+    private static String rawChildText(Element parent, String localName) {
+        List<Element> els = childElements(parent, localName);
+        if (els.isEmpty()) {
+            return null;
+        }
+        String content = els.get(0).getTextContent();
+        return content != null ? content : "";
     }
 
     private static String requiredChildText(Element parent, String localName, String context) {

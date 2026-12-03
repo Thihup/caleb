@@ -63,8 +63,10 @@ public class EjbTimerService implements TimerService {
     @Override
     public Timer createSingleActionTimer(Date expiration, TimerConfig timerConfig)
             throws IllegalArgumentException, IllegalStateException, EJBException {
-        Objects.requireNonNull(expiration, "Expiration date must not be null");
-        return timerManager.createSingleActionTimer(currentDescriptor(), expiration.toInstant(), timerConfig);
+        if (expiration == null || expiration.getTime() < 0) {
+            throw new IllegalArgumentException("Expiration date must not be null or negative");
+        }
+        return timerManager.createSingleActionTimer(currentDescriptor(false), expiration.toInstant(), timerConfig);
     }
 
     @Override
@@ -76,8 +78,10 @@ public class EjbTimerService implements TimerService {
     @Override
     public Timer createIntervalTimer(Date initialExpiration, long intervalDuration, TimerConfig timerConfig)
             throws IllegalArgumentException, IllegalStateException, EJBException {
-        Objects.requireNonNull(initialExpiration, "Initial expiration date must not be null");
-        return timerManager.createIntervalTimer(currentDescriptor(), initialExpiration.toInstant(), intervalDuration, timerConfig);
+        if (initialExpiration == null || initialExpiration.getTime() < 0) {
+            throw new IllegalArgumentException("Initial expiration date must not be null or negative");
+        }
+        return timerManager.createIntervalTimer(currentDescriptor(false), initialExpiration.toInstant(), intervalDuration, timerConfig);
     }
 
     @Override
@@ -89,21 +93,25 @@ public class EjbTimerService implements TimerService {
     @Override
     public Timer createCalendarTimer(ScheduleExpression schedule, TimerConfig timerConfig)
             throws IllegalArgumentException, IllegalStateException, EJBException {
-        return timerManager.createCalendarTimer(currentDescriptor(), schedule, timerConfig);
+        return timerManager.createCalendarTimer(currentDescriptor(false), schedule, timerConfig);
     }
 
     @Override
     public Collection<Timer> getTimers() throws IllegalStateException, EJBException {
-        return timerManager.getTimersForBean(currentDescriptor());
+        return timerManager.getTimersForBean(currentDescriptor(false));
     }
 
     @Override
     public Collection<Timer> getAllTimers() throws IllegalStateException, EJBException {
-        currentDescriptor();
+        currentDescriptor(true);
         return timerManager.getAllTimers();
     }
 
     private EjbBeanDescriptor currentDescriptor() {
+        return currentDescriptor(false);
+    }
+
+    private EjbBeanDescriptor currentDescriptor(boolean allowStateful) {
         EjbBeanDescriptor descriptor = fixedDescriptor;
         if (descriptor == null) {
             EjbInvocationContext.Frame frame = EjbInvocationContext.current();
@@ -112,7 +120,7 @@ public class EjbTimerService implements TimerService {
             }
             descriptor = frame.descriptor();
         }
-        if (descriptor.type() == SessionBeanType.STATEFUL) {
+        if (!allowStateful && descriptor.type() == SessionBeanType.STATEFUL) {
             throw new IllegalStateException("TimerService is not supported for @Stateful bean " + descriptor.ejbName());
         }
         return descriptor;

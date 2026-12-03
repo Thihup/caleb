@@ -70,6 +70,7 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
 
             SeContainer container = SeContainerInitializer.newInstance()
                     .disableDiscovery()
+                    .addProperty("org.jboss.weld.proxy.ignoreFinalMethods", ".*")
                     .addExtensions(new EjbLiteExtension(xmlDescriptor))
                     .addBeanClasses(beanClasses.toArray(Class<?>[]::new))
                     .initialize();

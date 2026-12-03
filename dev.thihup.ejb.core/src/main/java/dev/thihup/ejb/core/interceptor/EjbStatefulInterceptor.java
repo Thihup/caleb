@@ -54,7 +54,10 @@ public class EjbStatefulInterceptor {
     public Object aroundInvoke(InvocationContext ctx) throws Exception {
         Object target = ctx.getTarget();
         Class<?> targetClass = resolveBeanClass(target.getClass());
-        EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
+        EjbBeanDescriptor invokedDesc = dev.thihup.ejb.core.context.EjbInvocationContext.currentInvokedDescriptor();
+        EjbBeanDescriptor descriptor = (invokedDesc != null && invokedDesc.beanClass().equals(targetClass))
+                ? invokedDesc
+                : registry.findForInstance(target, targetClass).orElse(null);
 
         if (descriptor == null || descriptor.type() != SessionBeanType.STATEFUL) {
             return ctx.proceed();
@@ -87,13 +90,23 @@ public class EjbStatefulInterceptor {
 
             if (descriptor.transactionManagement() == TransactionManagementType.CONTAINER
                     && stateful != null && stateful.hasSessionSynchronization()) {
-                enlistSessionSynchronizationIfActive(target, state, stateful);
+                try {
+                    enlistSessionSynchronizationIfActive(target, state, descriptor, stateful);
+                } catch (Throwable t) {
+                    statefulManager.destroyInstance(target, state, descriptor, false);
+                    if (t instanceof Exception ex) {
+                        throw ex;
+                    }
+                    if (t instanceof Error err) {
+                        throw err;
+                    }
+                    throw new EJBException(new RuntimeException(t));
+                }
             }
 
             try {
                 Object result = ctx.proceed();
-                Remove removeAnn = method.getAnnotation(Remove.class);
-                if (removeAnn != null) {
+                if (isRemoveMethod(descriptor, method)) {
                     statefulManager.destroyInstance(target, state, descriptor, true);
                 } else {
                     state.touch(System.nanoTime());
@@ -146,6 +159,7 @@ public class EjbStatefulInterceptor {
 
     private void enlistSessionSynchronizationIfActive(Object target,
                                                       StatefulInstanceState state,
+                                                      EjbBeanDescriptor descriptor,
                                                       EjbBeanDescriptor.StatefulMetadata stateful) {
         TransactionSynchronizationRegistry syncRegistry = transactionProvider.getTransactionSynchronizationRegistry();
         if (syncRegistry == null) {
@@ -166,7 +180,12 @@ public class EjbStatefulInterceptor {
         syncRegistry.registerInterposedSynchronization(new Synchronization() {
             @Override
             public void beforeCompletion() {
-                invokeBeforeCompletion(target, stateful);
+                try {
+                    invokeBeforeCompletion(target, stateful);
+                } catch (Throwable t) {
+                    statefulManager.destroyInstance(target, state, descriptor, false);
+                    throw t;
+                }
             }
 
             @Override
@@ -221,17 +240,44 @@ public class EjbStatefulInterceptor {
                                  EjbBeanDescriptor descriptor,
                                  Method method,
                                  Throwable throwable) {
-        Remove removeAnn = method.getAnnotation(Remove.class);
+        boolean isRemove = isRemoveMethod(descriptor, method);
+        boolean retainIfException = isRetainIfException(descriptor, method);
         boolean appException = descriptor.isApplicationException(throwable);
         if (!appException) {
             // System exception: discard stateful instance without calling @PreDestroy (Spec 4.6.3)
             statefulManager.destroyInstance(target, state, descriptor, false);
-        } else if (removeAnn != null && !removeAnn.retainIfException()) {
+        } else if (isRemove && !retainIfException) {
             // @Remove(retainIfException = false) removes the instance and invokes @PreDestroy
             statefulManager.destroyInstance(target, state, descriptor, true);
         } else {
             state.touch(System.nanoTime());
         }
+    }
+
+    private static boolean isRemoveMethod(EjbBeanDescriptor descriptor, Method method) {
+        if (method == null) {
+            return false;
+        }
+        EjbBeanDescriptor.StatefulMetadata stateful = descriptor.statefulMetadata();
+        if (stateful != null && stateful.findXmlRemoveMethod(method) != null) {
+            return true;
+        }
+        return method.isAnnotationPresent(Remove.class);
+    }
+
+    private static boolean isRetainIfException(EjbBeanDescriptor descriptor, Method method) {
+        if (method == null) {
+            return false;
+        }
+        EjbBeanDescriptor.StatefulMetadata stateful = descriptor.statefulMetadata();
+        if (stateful != null) {
+            var xmlRemove = stateful.findXmlRemoveMethod(method);
+            if (xmlRemove != null) {
+                return xmlRemove.retainIfException();
+            }
+        }
+        Remove removeAnn = method.getAnnotation(Remove.class);
+        return removeAnn != null && removeAnn.retainIfException();
     }
 
     private static Class<?> resolveBeanClass(Class<?> candidate) {

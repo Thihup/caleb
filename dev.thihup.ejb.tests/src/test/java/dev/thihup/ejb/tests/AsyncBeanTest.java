@@ -280,16 +280,16 @@ class AsyncBeanTest {
 
             Future<Boolean> future = worker.cancellableWork(started, release, finished, observedCancel);
             assertTrue(started.await(5, TimeUnit.SECONDS));
-            assertTrue(future.cancel(false));
+            assertFalse(future.cancel(true));
             release.countDown();
             assertTrue(finished.await(5, TimeUnit.SECONDS));
 
-            assertTrue(future.isCancelled());
+            assertFalse(future.isCancelled());
             assertTrue(observedCancel.get());
+            assertTrue(future.get(5, TimeUnit.SECONDS));
 
             EJBException syncEx = assertThrows(EJBException.class, worker::syncWasCancelCalled);
             assertTrue(syncEx.getCause() instanceof IllegalStateException);
-            assertFalse(observedCancel.get() && !future.isCancelled());
         }
     }
 

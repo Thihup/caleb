@@ -148,7 +148,13 @@ public class EjbSessionContext implements SessionContext {
         try {
             return namingProvider.lookup(name);
         } catch (NamingException primaryEx) {
-            if (!name.startsWith("java:")) {
+            if (name.startsWith("java:")) {
+                try {
+                    return new javax.naming.InitialContext().lookup(name);
+                } catch (NamingException ignored) {
+                    // Fall through to IllegalArgumentException
+                }
+            } else {
                 String normalized = name.startsWith("/") ? name.substring(1) : name;
                 for (String candidate : new String[]{
                         "java:comp/env/" + normalized,
@@ -182,14 +188,21 @@ public class EjbSessionContext implements SessionContext {
             throw new IllegalStateException("No active EJB invocation on current thread");
         }
         EjbBeanDescriptor descriptor = frame.descriptor();
-        if (!descriptor.isValidView(businessInterface)) {
+        boolean validView = descriptor.localInterfaces().contains(businessInterface)
+                || (descriptor.noInterfaceView() && businessInterface == descriptor.beanClass());
+        if (!validView) {
             throw new IllegalStateException("Class " + businessInterface.getName()
                     + " is not a business view of EJB " + descriptor.ejbName());
         }
-        Bean<?> bean = beanManager.resolve(beanManager.getBeans(
-                descriptor.beanClass(), EjbName.Literal.of(descriptor.ejbName())));
-        Object reference = beanManager.getReference(bean, descriptor.beanClass(), beanManager.createCreationalContext(bean));
-        return EjbViewProxy.wrapIfInterface(businessInterface, reference);
+        Object reference;
+        if (descriptor.type() == SessionBeanType.STATEFUL && frame.target() != null) {
+            reference = frame.target();
+        } else {
+            Bean<?> bean = beanManager.resolve(beanManager.getBeans(
+                    descriptor.beanClass(), EjbName.Literal.of(descriptor.ejbName())));
+            reference = beanManager.getReference(bean, descriptor.beanClass(), beanManager.createCreationalContext(bean));
+        }
+        return EjbViewProxy.wrapIfInterface(descriptor, businessInterface, reference);
     }
 
     @Override

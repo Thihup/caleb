@@ -1,5 +1,6 @@
 package dev.thihup.ejb.core.cdi;
 
+import dev.thihup.ejb.core.descriptor.EjbJarDescriptor;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.core.metadata.SessionBeanType;
 
@@ -18,8 +19,19 @@ public class EjbRegistry {
     private final Map<Class<?>, EjbBeanDescriptor> byClass = new ConcurrentHashMap<>();
     private final Map<String, EjbBeanDescriptor> byName = new ConcurrentHashMap<>();
     private final Map<Class<?>, ReentrantReadWriteLock> singletonLocks = new ConcurrentHashMap<>();
+    private final Map<Object, EjbBeanDescriptor> instanceDescriptors =
+            Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private volatile EjbJarDescriptor xmlDescriptor = EjbJarDescriptor.EMPTY;
 
     public EjbRegistry() {
+    }
+
+    public void setXmlDescriptor(EjbJarDescriptor xmlDescriptor) {
+        this.xmlDescriptor = xmlDescriptor != null ? xmlDescriptor : EjbJarDescriptor.EMPTY;
+    }
+
+    public EjbJarDescriptor xmlDescriptor() {
+        return xmlDescriptor;
     }
 
     public void register(EjbBeanDescriptor descriptor) {
@@ -28,7 +40,7 @@ public class EjbRegistry {
             throw new IllegalStateException("Duplicate EJB name '" + descriptor.ejbName() + "' for "
                     + previous.beanClass().getName() + " and " + descriptor.beanClass().getName());
         }
-        byClass.put(descriptor.beanClass(), descriptor);
+        byClass.putIfAbsent(descriptor.beanClass(), descriptor);
         if (descriptor.type() == SessionBeanType.SINGLETON) {
             singletonLocks.putIfAbsent(descriptor.beanClass(), new ReentrantReadWriteLock());
         }
@@ -38,12 +50,28 @@ public class EjbRegistry {
         return Optional.ofNullable(byClass.get(beanClass));
     }
 
+    public void bindInstanceDescriptor(Object instance, EjbBeanDescriptor descriptor) {
+        if (instance != null && descriptor != null) {
+            instanceDescriptors.put(instance, descriptor);
+        }
+    }
+
+    public Optional<EjbBeanDescriptor> findForInstance(Object instance, Class<?> beanClass) {
+        if (instance != null) {
+            EjbBeanDescriptor bound = instanceDescriptors.get(instance);
+            if (bound != null) {
+                return Optional.of(bound);
+            }
+        }
+        return findByClass(beanClass);
+    }
+
     public Optional<EjbBeanDescriptor> findByName(String ejbName) {
         return Optional.ofNullable(byName.get(ejbName));
     }
 
     public Collection<EjbBeanDescriptor> allDescriptors() {
-        return Collections.unmodifiableCollection(byClass.values());
+        return Collections.unmodifiableCollection(byName.values());
     }
 
     public ReentrantReadWriteLock getSingletonLock(Class<?> beanClass) {

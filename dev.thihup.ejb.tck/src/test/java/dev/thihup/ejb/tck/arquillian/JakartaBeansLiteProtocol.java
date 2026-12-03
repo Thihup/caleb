@@ -23,6 +23,7 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Properties;
 
 /**
  * In-JVM Arquillian {@link Protocol} registered under {@code "javatest"} so official EJB TCK
@@ -71,12 +72,22 @@ public class JakartaBeansLiteProtocol implements Protocol<JakartaBeansLiteProtoc
             if (testInstance != null) {
                 invokeOptionalSetter(testInstance, "setModuleName", deployment.moduleName());
                 lifecycle = prepareAndInject(deployment, beanManager, testInstance);
+                Properties setupProps = new Properties();
+                String methodName = testMethodExecutor.getMethod() != null
+                        ? testMethodExecutor.getMethod().getName()
+                        : "test";
+                setupProps.setProperty("testName", methodName + "_from_ejbliteservlet");
+                setupProps.setProperty("vehicle_archive_name", deployment.moduleName());
+                invokeOptionalSetup(testInstance, setupProps);
             }
             testMethodExecutor.invoke();
             return TestResult.passed();
         } catch (Throwable ex) {
             return TestResult.failed(ex);
         } finally {
+            if (testInstance != null) {
+                invokeOptionalCleanup(testInstance);
+            }
             if (lifecycle != null) {
                 try {
                     lifecycle.dispose();
@@ -115,6 +126,39 @@ public class JakartaBeansLiteProtocol implements Protocol<JakartaBeansLiteProtoc
                 // Walk superclass chain
             } catch (Exception ex) {
                 throw new IllegalStateException("Failed invoking " + methodName + " on TCK test client", ex);
+            }
+        }
+    }
+
+    private static void invokeOptionalSetup(Object instance, Properties setupProps) {
+        for (Class<?> c = instance.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Method method = c.getDeclaredMethod("setup", String[].class, Properties.class);
+                method.setAccessible(true);
+                method.invoke(instance, new String[0], setupProps);
+                return;
+            } catch (NoSuchMethodException ignored) {
+                // Walk superclass chain
+            } catch (InvocationTargetException ex) {
+                Throwable cause = ex.getCause();
+                throw new IllegalStateException("TCK client setup failed", cause != null ? cause : ex);
+            } catch (Exception ex) {
+                throw new IllegalStateException("Failed invoking setup on TCK test client", ex);
+            }
+        }
+    }
+
+    private static void invokeOptionalCleanup(Object instance) {
+        for (Class<?> c = instance.getClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            try {
+                Method method = c.getDeclaredMethod("cleanup");
+                method.setAccessible(true);
+                method.invoke(instance);
+                return;
+            } catch (NoSuchMethodException ignored) {
+                // Best-effort cleanup
+            } catch (Exception ignored) {
+                // Best-effort cleanup
             }
         }
     }

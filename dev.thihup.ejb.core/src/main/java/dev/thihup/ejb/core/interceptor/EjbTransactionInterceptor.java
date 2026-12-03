@@ -1,6 +1,7 @@
 package dev.thihup.ejb.core.interceptor;
 
 import dev.thihup.ejb.core.cdi.EjbManaged;
+import dev.thihup.ejb.core.cdi.EjbName;
 import dev.thihup.ejb.core.cdi.EjbRegistry;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.core.metadata.SessionBeanType;
@@ -13,6 +14,10 @@ import jakarta.ejb.EJBTransactionRequiredException;
 import jakarta.ejb.EJBTransactionRolledbackException;
 import jakarta.ejb.TransactionAttributeType;
 import jakarta.ejb.TransactionManagementType;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.context.spi.AlterableContext;
+import jakarta.enterprise.inject.spi.Bean;
+import jakarta.enterprise.inject.spi.BeanManager;
 import jakarta.inject.Inject;
 import jakarta.interceptor.AroundInvoke;
 import jakarta.interceptor.Interceptor;
@@ -34,14 +39,17 @@ public class EjbTransactionInterceptor {
     private final EjbRegistry registry;
     private final TransactionProvider transactionProvider;
     private final StatefulInstanceManager statefulManager;
+    private final BeanManager beanManager;
 
     @Inject
     public EjbTransactionInterceptor(EjbRegistry registry,
                                      TransactionProvider transactionProvider,
-                                     StatefulInstanceManager statefulManager) {
+                                     StatefulInstanceManager statefulManager,
+                                     BeanManager beanManager) {
         this.registry = registry;
         this.transactionProvider = transactionProvider;
         this.statefulManager = statefulManager;
+        this.beanManager = beanManager;
     }
 
     @AroundInvoke
@@ -93,15 +101,26 @@ public class EjbTransactionInterceptor {
             }
             return result;
         } catch (Throwable t) {
-            if (hasActiveTx(tm)) {
-                if (statefulState != null && !statefulState.isRemoved()) {
-                    statefulState.setBmtTransaction(tm.suspend());
-                } else {
-                    safeRollback(tm);
+            if (descriptor.isApplicationException(t)) {
+                if (hasActiveTx(tm)) {
+                    if (statefulState != null && !statefulState.isRemoved()) {
+                        statefulState.setBmtTransaction(tm.suspend());
+                    } else {
+                        safeRollback(tm);
+                    }
                 }
+                rethrow(t);
+                return null;
             }
-            rethrow(t);
-            return null;
+            // System exception in BMT (Spec 9.3.2): rollback active TX, discard stateful, wrap in EJBException
+            if (hasActiveTx(tm)) {
+                safeRollback(tm);
+            }
+            if (statefulState != null) {
+                statefulState.markRemoved();
+            }
+            discardStatelessOnSystemException(descriptor);
+            throw (t instanceof EJBException ex) ? ex : new EJBException(asException(t));
         } finally {
             if (callerTx != null) {
                 tm.resume(callerTx);
@@ -175,6 +194,7 @@ public class EjbTransactionInterceptor {
                 }
 
                 // System exception (Spec 14.3)
+                discardStatelessOnSystemException(descriptor);
                 if (startedTx) {
                     safeRollback(tm);
                     throw (t instanceof EJBException ex) ? ex : new EJBException(asException(t));
@@ -190,13 +210,36 @@ public class EjbTransactionInterceptor {
             }
 
             if (startedTx) {
-                completeStartedTx(tm);
+                try {
+                    completeStartedTx(tm);
+                } catch (Throwable t) {
+                    safeRollback(tm);
+                    throw (t instanceof EJBException ex) ? ex : new EJBException(asException(t));
+                }
             }
             return result;
         } finally {
             if (suspended != null) {
                 tm.resume(suspended);
             }
+        }
+    }
+
+    private void discardStatelessOnSystemException(EjbBeanDescriptor descriptor) {
+        if (descriptor.type() != SessionBeanType.STATELESS || beanManager == null) {
+            return;
+        }
+        try {
+            var ctx = beanManager.getContext(ApplicationScoped.class);
+            if (ctx instanceof AlterableContext alterable) {
+                var beans = beanManager.getBeans(descriptor.beanClass(), EjbName.Literal.of(descriptor.ejbName()));
+                Bean<?> bean = beanManager.resolve(beans);
+                if (bean != null && bean.getScope() == ApplicationScoped.class) {
+                    alterable.destroy(bean);
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Best-effort stateless discard
         }
     }
 

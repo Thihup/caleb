@@ -58,11 +58,17 @@ public class EjbAsyncInterceptor {
         if (descriptor == null || !descriptor.isAsynchronous(method)) {
             return ctx.proceed();
         }
+        EjbInvocationContext.Frame currentFrame = EjbInvocationContext.current();
+        if (currentFrame != null && currentFrame.target() == ctx.getTarget() && currentFrame.asyncInvocation()) {
+            return ctx.proceed();
+        }
 
         Supplier<AutoCloseable> securitySnapshot = securityContextProvider.captureContext();
         AtomicBoolean cancelFlag = new AtomicBoolean(false);
+        AtomicBoolean started = new AtomicBoolean(false);
 
         Callable<Object> task = () -> {
+            started.set(true);
             RequestContextController controller = requestContextControllers.isResolvable()
                     ? requestContextControllers.get()
                     : null;
@@ -96,7 +102,7 @@ public class EjbAsyncInterceptor {
         }
 
         Future<Object> delegateFuture = asyncExecutorProvider.getExecutorService().submit(task);
-        return new CancellableFuture(delegateFuture, cancelFlag);
+        return new CancellableFuture(delegateFuture, cancelFlag, started);
     }
 
     private static Class<?> resolveBeanClass(Class<?> candidate) {
@@ -110,10 +116,12 @@ public class EjbAsyncInterceptor {
     private static final class CancellableFuture implements Future<Object> {
         private final Future<Object> delegate;
         private final AtomicBoolean cancelFlag;
+        private final AtomicBoolean started;
 
-        private CancellableFuture(Future<Object> delegate, AtomicBoolean cancelFlag) {
+        private CancellableFuture(Future<Object> delegate, AtomicBoolean cancelFlag, AtomicBoolean started) {
             this.delegate = delegate;
             this.cancelFlag = cancelFlag;
+            this.started = started;
         }
 
         @Override
@@ -121,8 +129,13 @@ public class EjbAsyncInterceptor {
             if (delegate.isDone()) {
                 return false;
             }
-            cancelFlag.set(true);
-            return delegate.cancel(mayInterruptIfRunning);
+            if (!started.get() && delegate.cancel(false)) {
+                return true;
+            }
+            if (mayInterruptIfRunning) {
+                cancelFlag.set(true);
+            }
+            return false;
         }
 
         @Override

@@ -44,8 +44,8 @@ public class EjbXmlInterceptor {
             return ctx.proceed();
         }
 
-        List<EjbInterceptorChain.InterceptorStep> steps = EjbInterceptorChain.resolveXmlAroundInvokeSteps(
-                descriptor, ctx.getMethod(), xmlDescriptor, beanManager);
+        List<EjbInterceptorChain.InterceptorStep> steps = EjbInterceptorChain.resolveAroundInvokeSteps(
+                descriptor, ctx.getTarget(), ctx.getMethod(), xmlDescriptor, beanManager);
         if (steps.isEmpty()) {
             return ctx.proceed();
         }
@@ -55,14 +55,13 @@ public class EjbXmlInterceptor {
                 ctx.getMethod(),
                 ctx.getTimer(),
                 ctx.getParameters(),
+                ctx.getContextData(),
                 steps,
                 ic -> {
                     ctx.setParameters(ic.getParameters());
-                    ctx.getContextData().putAll(ic.getContextData());
                     return ctx.proceed();
                 }
         );
-        chained.getContextData().putAll(ctx.getContextData());
         return chained.proceed();
     }
 

@@ -84,7 +84,9 @@ public class TimerManager {
     }
 
     public Timer createSingleActionTimer(EjbBeanDescriptor descriptor, Instant expiration, TimerConfig config) {
-        Objects.requireNonNull(expiration, "Expiration date must not be null");
+        if (expiration == null) {
+            throw new IllegalArgumentException("Expiration date must not be null");
+        }
         return createTimer(
                 descriptor,
                 requireTimeoutMethod(descriptor),
@@ -121,7 +123,9 @@ public class TimerManager {
                                      Instant initialExpiration,
                                      long intervalDurationMs,
                                      TimerConfig config) {
-        Objects.requireNonNull(initialExpiration, "Initial expiration date must not be null");
+        if (initialExpiration == null) {
+            throw new IllegalArgumentException("Initial expiration date must not be null");
+        }
         if (intervalDurationMs <= 0) {
             throw new IllegalArgumentException("Interval duration must be positive: " + intervalDurationMs);
         }
@@ -146,7 +150,9 @@ public class TimerManager {
                                       Method callbackMethod,
                                       ScheduleExpression schedule,
                                       TimerConfig config) {
-        Objects.requireNonNull(schedule, "ScheduleExpression must not be null");
+        if (schedule == null) {
+            throw new IllegalArgumentException("ScheduleExpression must not be null");
+        }
         Serializable info = validateNonPersistentConfig(config);
         ScheduleExpressionEvaluator.CompiledSchedule compiled = ScheduleExpressionEvaluator.compile(schedule);
         Instant initialTimeout = compiled.nextTimeout(Instant.now()).orElse(null);
@@ -375,13 +381,18 @@ public class TimerManager {
                 beanManager.getReference(rccBean, RequestContextController.class, rccCtx);
 
         boolean activated = requestContext.activate();
+        Bean<?> bean = null;
         CreationalContext<?> beanCtx = null;
         try {
-            Bean<?> bean = beanManager.resolve(beanManager.getBeans(descriptor.beanClass()));
+            bean = beanManager.resolve(beanManager.getBeans(
+                    descriptor.beanClass(), dev.thihup.ejb.core.cdi.EjbName.Literal.of(descriptor.ejbName())));
             beanCtx = beanManager.createCreationalContext(bean);
-            Object instance = beanManager.getReference(bean, descriptor.beanClass(), beanCtx);
-
             Method method = timer.getCallbackMethod();
+            Object instance = (java.lang.reflect.Modifier.isPrivate(method.getModifiers())
+                    && beanManager.isNormalScope(bean.getScope()))
+                    ? getContextualInstance(bean, beanCtx)
+                    : beanManager.getReference(bean, descriptor.beanClass(), beanCtx);
+
             method.setAccessible(true);
             EjbInterceptorChain.invokeTimeoutWithAroundTimeout(
                     descriptor,
@@ -400,7 +411,7 @@ public class TimerManager {
         } catch (InvocationTargetException ex) {
             throw ex.getCause() != null ? ex.getCause() : ex;
         } finally {
-            if (beanCtx != null && descriptor.type() == SessionBeanType.STATELESS) {
+            if (beanCtx != null && bean != null && !beanManager.isNormalScope(bean.getScope())) {
                 beanCtx.release();
             }
             if (activated) {
@@ -421,6 +432,11 @@ public class TimerManager {
                     + " does not declare a @Timeout method or implement TimedObject");
         }
         return timerMetadata.timeoutMethod();
+    }
+
+    @SuppressWarnings("unchecked")
+    private <T> T getContextualInstance(Bean<?> bean, CreationalContext<?> ctx) {
+        return beanManager.getContext(bean.getScope()).get((Bean<T>) bean, (CreationalContext<T>) ctx);
     }
 
     private Serializable validateNonPersistentConfig(TimerConfig config) {

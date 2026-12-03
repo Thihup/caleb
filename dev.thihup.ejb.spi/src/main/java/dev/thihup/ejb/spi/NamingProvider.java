@@ -15,4 +15,11 @@ public interface NamingProvider {
     Object lookup(String name) throws NamingException;
 
     void unbind(String name) throws NamingException;
+
+    /**
+     * Returns an unmodifiable snapshot of all bound JNDI entries, if supported by this provider.
+     */
+    default java.util.Map<String, Object> bindingsSnapshot() {
+        return java.util.Map.of();
+    }
 }

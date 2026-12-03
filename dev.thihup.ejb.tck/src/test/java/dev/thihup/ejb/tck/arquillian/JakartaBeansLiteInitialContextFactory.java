@@ -1,6 +1,7 @@
 package dev.thihup.ejb.tck.arquillian;
 
 import dev.thihup.ejb.spi.NamingProvider;
+import dev.thihup.ejb.spi.NamingReference;
 
 import javax.naming.Binding;
 import javax.naming.Context;
@@ -10,8 +11,15 @@ import javax.naming.NameNotFoundException;
 import javax.naming.NameParser;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
+import javax.naming.OperationNotSupportedException;
 import javax.naming.spi.InitialContextFactory;
+import java.util.ArrayList;
 import java.util.Hashtable;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Objects;
 
 /**
@@ -49,7 +57,7 @@ public class JakartaBeansLiteInitialContextFactory implements InitialContextFact
             }
             String raw = name != null ? name.trim() : "";
             String fullName = resolveFullName(raw);
-            if (isNamespacePrefix(fullName)) {
+            if (isNamespacePrefix(fullName) || hasSubcontextEntries(deployment.namingProvider(), fullName)) {
                 return new ActiveNamingContext(fullName);
             }
             NamingProvider provider = deployment.namingProvider();
@@ -98,7 +106,9 @@ public class JakartaBeansLiteInitialContextFactory implements InitialContextFact
                     || "java:module".equals(name)
                     || "java:module/env".equals(name)
                     || "java:app".equals(name)
-                    || "java:global".equals(name);
+                    || "java:app/env".equals(name)
+                    || "java:global".equals(name)
+                    || "java:global/env".equals(name);
         }
 
         @Override
@@ -149,40 +159,157 @@ public class JakartaBeansLiteInitialContextFactory implements InitialContextFact
 
         @Override
         public NamingEnumeration<NameClassPair> list(Name name) throws NamingException {
-            throw new NamingException("list is not supported");
+            return list(Objects.requireNonNull(name, "Name must not be null").toString());
         }
 
         @Override
         public NamingEnumeration<NameClassPair> list(String name) throws NamingException {
-            throw new NamingException("list is not supported");
+            Map<String, Object> children = directChildren(name);
+            List<NameClassPair> pairs = new ArrayList<>(children.size());
+            for (Map.Entry<String, Object> entry : children.entrySet()) {
+                Object val = resolveValue(entry.getValue());
+                String className = val != null ? val.getClass().getName() : Object.class.getName();
+                pairs.add(new NameClassPair(entry.getKey(), className));
+            }
+            return new SimpleNamingEnumeration<>(pairs);
         }
 
         @Override
         public NamingEnumeration<Binding> listBindings(Name name) throws NamingException {
-            throw new NamingException("listBindings is not supported");
+            return listBindings(Objects.requireNonNull(name, "Name must not be null").toString());
         }
 
         @Override
         public NamingEnumeration<Binding> listBindings(String name) throws NamingException {
-            throw new NamingException("listBindings is not supported");
+            Map<String, Object> children = directChildren(name);
+            List<Binding> list = new ArrayList<>(children.size());
+            for (Map.Entry<String, Object> entry : children.entrySet()) {
+                Object val = resolveValue(entry.getValue());
+                list.add(new Binding(entry.getKey(), val));
+            }
+            return new SimpleNamingEnumeration<>(list);
         }
 
         @Override
-        public void destroySubcontext(Name name) {
+        public void destroySubcontext(Name name) throws NamingException {
+            throw new OperationNotSupportedException("JNDI context is read-only");
         }
 
         @Override
-        public void destroySubcontext(String name) {
+        public void destroySubcontext(String name) throws NamingException {
+            throw new OperationNotSupportedException("JNDI context is read-only");
         }
 
         @Override
         public Context createSubcontext(Name name) throws NamingException {
-            throw new NamingException("createSubcontext is not supported");
+            throw new OperationNotSupportedException("JNDI context is read-only");
         }
 
         @Override
         public Context createSubcontext(String name) throws NamingException {
-            throw new NamingException("createSubcontext is not supported");
+            throw new OperationNotSupportedException("JNDI context is read-only");
+        }
+
+        private Map<String, Object> directChildren(String name) throws NamingException {
+            ActiveDeployment deployment = ActiveDeployment.get();
+            if (deployment == null) {
+                throw new NameNotFoundException("No active deployment");
+            }
+            String raw = name != null ? name.trim() : "";
+            String fullName = resolveFullName(raw);
+            NamingProvider provider = deployment.namingProvider();
+            Map<String, Object> snapshot = provider.bindingsSnapshot();
+            String basePrefix = fullName.isEmpty() ? "" : (fullName.endsWith("/") ? fullName : fullName + "/");
+            Map<String, Object> children = collectChildren(snapshot, basePrefix);
+            if (children.isEmpty()) {
+                if (!fullName.startsWith("java:")) {
+                    String rel = fullName.startsWith("/") ? fullName.substring(1) : fullName;
+                    String envPrefix = rel.isEmpty() ? "java:comp/env/" : "java:comp/env/" + rel + "/";
+                    children = collectChildren(snapshot, envPrefix);
+                } else if ("java:comp/env".equals(fullName)) {
+                    children = collectChildren(snapshot, "java:module/env/");
+                } else if ("java:module/env".equals(fullName)) {
+                    children = collectChildren(snapshot, "java:comp/env/");
+                }
+            }
+            return children;
+        }
+
+        private static Map<String, Object> collectChildren(Map<String, Object> snapshot, String basePrefix) {
+            Map<String, Object> children = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : snapshot.entrySet()) {
+                String key = entry.getKey();
+                if (!basePrefix.isEmpty() && !key.startsWith(basePrefix)) {
+                    continue;
+                }
+                String remainder = basePrefix.isEmpty() ? key : key.substring(basePrefix.length());
+                if (remainder.isEmpty()) {
+                    continue;
+                }
+                int slash = remainder.indexOf('/');
+                if (slash < 0) {
+                    children.put(remainder, entry.getValue());
+                } else {
+                    String subName = remainder.substring(0, slash);
+                    children.putIfAbsent(subName, new ActiveNamingContext(basePrefix + subName));
+                }
+            }
+            return children;
+        }
+
+        private static Object resolveValue(Object raw) throws NamingException {
+            if (raw instanceof NamingReference ref) {
+                return ref.resolve();
+            }
+            return raw;
+        }
+
+        private static boolean hasSubcontextEntries(NamingProvider provider, String fullName) {
+            if (fullName.isEmpty()) {
+                return false;
+            }
+            String prefixSlash = fullName.endsWith("/") ? fullName : fullName + "/";
+            for (String key : provider.bindingsSnapshot().keySet()) {
+                if (key.startsWith(prefixSlash)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static final class SimpleNamingEnumeration<T> implements NamingEnumeration<T> {
+            private final Iterator<T> iterator;
+
+            private SimpleNamingEnumeration(List<T> items) {
+                this.iterator = items.iterator();
+            }
+
+            @Override
+            public T next() {
+                if (!iterator.hasNext()) {
+                    throw new NoSuchElementException();
+                }
+                return iterator.next();
+            }
+
+            @Override
+            public boolean hasMore() {
+                return iterator.hasNext();
+            }
+
+            @Override
+            public void close() {
+            }
+
+            @Override
+            public boolean hasMoreElements() {
+                return iterator.hasNext();
+            }
+
+            @Override
+            public T nextElement() {
+                return next();
+            }
         }
 
         @Override

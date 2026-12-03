@@ -19,7 +19,44 @@ public final class EjbInvocationContext {
     private static final ThreadLocal<AtomicBoolean> PENDING_CANCEL_FLAG = new ThreadLocal<>();
     private static final ThreadLocal<Map<String, Object>> PENDING_CONTEXT_DATA = new ThreadLocal<>();
 
+    private static final ThreadLocal<Boolean> CONTAINER_INJECTION = ThreadLocal.withInitial(() -> Boolean.FALSE);
+    private static final ThreadLocal<Deque<EjbBeanDescriptor>> INVOKED_DESCRIPTORS =
+            ThreadLocal.withInitial(ArrayDeque::new);
+
     private EjbInvocationContext() {
+    }
+
+    public static void pushInvokedDescriptor(EjbBeanDescriptor descriptor) {
+        if (descriptor != null) {
+            INVOKED_DESCRIPTORS.get().push(descriptor);
+        }
+    }
+
+    public static void popInvokedDescriptor() {
+        Deque<EjbBeanDescriptor> stack = INVOKED_DESCRIPTORS.get();
+        if (!stack.isEmpty()) {
+            stack.pop();
+        }
+        if (stack.isEmpty()) {
+            INVOKED_DESCRIPTORS.remove();
+        }
+    }
+
+    public static EjbBeanDescriptor currentInvokedDescriptor() {
+        Deque<EjbBeanDescriptor> stack = INVOKED_DESCRIPTORS.get();
+        return stack.isEmpty() ? null : stack.peek();
+    }
+
+    public static boolean isContainerInjection() {
+        return Boolean.TRUE.equals(CONTAINER_INJECTION.get());
+    }
+
+    public static void setContainerInjection(boolean active) {
+        if (active) {
+            CONTAINER_INJECTION.set(Boolean.TRUE);
+        } else {
+            CONTAINER_INJECTION.remove();
+        }
     }
 
     public static final class Frame {

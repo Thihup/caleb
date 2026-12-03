@@ -8,6 +8,7 @@ import dev.thihup.ejb.core.metadata.SessionBeanType;
 import jakarta.annotation.Priority;
 import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.ConcurrentAccessTimeoutException;
+import jakarta.ejb.EJBException;
 import jakarta.ejb.LockType;
 import jakarta.inject.Inject;
 import jakarta.interceptor.AroundInvoke;
@@ -15,6 +16,7 @@ import jakarta.interceptor.Interceptor;
 import jakarta.interceptor.InvocationContext;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
@@ -39,7 +41,10 @@ public class EjbConcurrencyInterceptor {
     @AroundInvoke
     public Object aroundInvoke(InvocationContext ctx) throws Exception {
         Class<?> targetClass = resolveBeanClass(ctx.getTarget().getClass());
-        EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
+        EjbBeanDescriptor invokedDesc = EjbInvocationContext.currentInvokedDescriptor();
+        EjbBeanDescriptor descriptor = (invokedDesc != null && invokedDesc.beanClass().equals(targetClass))
+                ? invokedDesc
+                : registry.findForInstance(ctx.getTarget(), targetClass).orElse(null);
 
         if (descriptor == null) {
             return ctx.proceed();
@@ -52,7 +57,19 @@ public class EjbConcurrencyInterceptor {
                     : descriptor.beanClass();
         }
 
+        Method invokedMethod = ctx.getMethod();
+        if (invokedView == descriptor.beanClass()
+                && invokedMethod != null
+                && !Modifier.isPublic(invokedMethod.getModifiers())
+                && !descriptor.isTimeoutMethod(invokedMethod)
+                && !isContainerCallback(descriptor, invokedMethod)
+                && !EjbInvocationContext.isContainerInjection()) {
+            throw new EJBException("Non-public method " + invokedMethod.getName()
+                    + " cannot be invoked on no-interface view of " + descriptor.ejbName());
+        }
+
         AtomicBoolean cancelFlag = EjbInvocationContext.consumePendingCancelFlag();
+        ctx.getContextData().remove("org.jboss.weld.interceptor.bindings");
         java.util.Map<String, Object> pendingContextData = EjbInvocationContext.consumePendingContextData();
         if (pendingContextData != null) {
             ctx.getContextData().putAll(pendingContextData);
@@ -119,6 +136,21 @@ public class EjbConcurrencyInterceptor {
                 lock.unlock();
             }
         }
+    }
+
+    private static boolean isContainerCallback(EjbBeanDescriptor descriptor, Method method) {
+        EjbBeanDescriptor.StatefulMetadata sf = descriptor.statefulMetadata();
+        if (sf != null) {
+            if (method.equals(sf.afterBeginMethod())
+                    || method.equals(sf.beforeCompletionMethod())
+                    || method.equals(sf.afterCompletionMethod())
+                    || sf.prePassivateMethods().contains(method)
+                    || sf.postActivateMethods().contains(method)
+                    || sf.preDestroyMethods().contains(method)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Class<?> resolveBeanClass(Class<?> candidate) {

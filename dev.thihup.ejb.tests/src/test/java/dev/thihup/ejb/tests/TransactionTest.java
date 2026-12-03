@@ -326,7 +326,8 @@ class TransactionTest {
             TransactionManager tm = container.select(TransactionProvider.class).get().getTransactionManager();
 
             assertEquals(Status.STATUS_ACTIVE, statelessBmt.commitWork());
-            assertThrows(IllegalStateException.class, statelessBmt::forbiddenGetRollbackOnly);
+            EJBException bmtEx = assertThrows(EJBException.class, statelessBmt::forbiddenGetRollbackOnly);
+            assertTrue(bmtEx.getCause() instanceof IllegalStateException);
             assertThrows(EJBException.class, statelessBmt::leakOpenTransaction);
             assertEquals(Status.STATUS_NO_TRANSACTION, tm.getStatus());
 

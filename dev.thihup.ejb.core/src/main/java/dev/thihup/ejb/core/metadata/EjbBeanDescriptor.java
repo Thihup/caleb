@@ -43,8 +43,35 @@ public record EjbBeanDescriptor(
         SecurityMetadata securityMetadata,
         List<EjbJarDescriptor.ContainerTransactionXml> xmlTransactions,
         List<EjbJarDescriptor.ApplicationExceptionXml> xmlApplicationExceptions,
-        List<EjbJarDescriptor.MethodSelector> xmlAsyncMethods
+        List<EjbJarDescriptor.MethodSelector> xmlAsyncMethods,
+        List<EjbJarDescriptor.ConcurrentMethodXml> xmlConcurrentMethods
 ) {
+    public EjbBeanDescriptor(
+            Class<?> beanClass,
+            String ejbName,
+            SessionBeanType type,
+            boolean startup,
+            List<String> dependsOn,
+            ConcurrencyManagementType concurrencyManagement,
+            LockType defaultLock,
+            long defaultAccessTimeout,
+            TimeUnit defaultAccessTimeoutUnit,
+            TransactionManagementType transactionManagement,
+            TransactionAttributeType defaultTransactionAttribute,
+            List<Class<?>> localInterfaces,
+            boolean noInterfaceView,
+            StatefulMetadata statefulMetadata,
+            TimerMetadata timerMetadata,
+            SecurityMetadata securityMetadata,
+            List<EjbJarDescriptor.ContainerTransactionXml> xmlTransactions,
+            List<EjbJarDescriptor.ApplicationExceptionXml> xmlApplicationExceptions,
+            List<EjbJarDescriptor.MethodSelector> xmlAsyncMethods) {
+        this(beanClass, ejbName, type, startup, dependsOn, concurrencyManagement, defaultLock,
+                defaultAccessTimeout, defaultAccessTimeoutUnit, transactionManagement,
+                defaultTransactionAttribute, localInterfaces, noInterfaceView, statefulMetadata,
+                timerMetadata, securityMetadata, xmlTransactions, xmlApplicationExceptions,
+                xmlAsyncMethods, List.of());
+    }
 
     public enum SecurityPolicyKind {
         PERMIT_ALL,
@@ -104,31 +131,107 @@ public record EjbBeanDescriptor(
             boolean implementsSessionSynchronization,
             Method afterBeginMethod,
             Method beforeCompletionMethod,
-            Method afterCompletionMethod
+            Method afterCompletionMethod,
+            List<EjbJarDescriptor.RemoveMethodXml> xmlRemoveMethods
     ) {
+        public StatefulMetadata(
+                boolean passivationCapable,
+                long statefulTimeoutNanos,
+                List<Method> prePassivateMethods,
+                List<Method> postActivateMethods,
+                List<Method> preDestroyMethods,
+                boolean implementsSessionSynchronization,
+                Method afterBeginMethod,
+                Method beforeCompletionMethod,
+                Method afterCompletionMethod) {
+            this(passivationCapable, statefulTimeoutNanos, prePassivateMethods, postActivateMethods,
+                    preDestroyMethods, implementsSessionSynchronization, afterBeginMethod,
+                    beforeCompletionMethod, afterCompletionMethod, List.of());
+        }
+
+        public StatefulMetadata {
+            xmlRemoveMethods = xmlRemoveMethods == null ? List.of() : List.copyOf(xmlRemoveMethods);
+        }
+
         public boolean hasSessionSynchronization() {
             return implementsSessionSynchronization
                     || afterBeginMethod != null
                     || beforeCompletionMethod != null
                     || afterCompletionMethod != null;
         }
+
+        public EjbJarDescriptor.RemoveMethodXml findXmlRemoveMethod(Method method) {
+            if (method == null || xmlRemoveMethods == null) {
+                return null;
+            }
+            for (EjbJarDescriptor.RemoveMethodXml rm : xmlRemoveMethods) {
+                if (rm.beanMethod().matches(method)) {
+                    return rm;
+                }
+            }
+            return null;
+        }
     }
 
     public LockType resolveLockType(Method method) {
+        if (xmlConcurrentMethods != null && !xmlConcurrentMethods.isEmpty()) {
+            int bestScore = 0;
+            LockType matched = null;
+            for (EjbJarDescriptor.ConcurrentMethodXml cm : xmlConcurrentMethods) {
+                if (cm.lockType() != null) {
+                    int score = cm.method().specificityScore(method);
+                    if (score >= bestScore && score > 0) {
+                        bestScore = score;
+                        matched = cm.lockType();
+                    }
+                }
+            }
+            if (matched != null) {
+                return matched;
+            }
+        }
         if (method != null) {
             jakarta.ejb.Lock methodLock = method.getAnnotation(jakarta.ejb.Lock.class);
             if (methodLock != null) {
                 return methodLock.value();
+            }
+            Class<?> declClass = method.getDeclaringClass();
+            if (!declClass.isInterface()) {
+                jakarta.ejb.Lock declClassLock = declClass.getAnnotation(jakarta.ejb.Lock.class);
+                return declClassLock != null ? declClassLock.value() : LockType.WRITE;
             }
         }
         return defaultLock;
     }
 
     public long resolveAccessTimeoutNanos(Method method) {
+        if (xmlConcurrentMethods != null && !xmlConcurrentMethods.isEmpty()) {
+            int bestScore = 0;
+            EjbJarDescriptor.AccessTimeoutXml matched = null;
+            for (EjbJarDescriptor.ConcurrentMethodXml cm : xmlConcurrentMethods) {
+                if (cm.accessTimeout() != null) {
+                    int score = cm.method().specificityScore(method);
+                    if (score >= bestScore && score > 0) {
+                        bestScore = score;
+                        matched = cm.accessTimeout();
+                    }
+                }
+            }
+            if (matched != null) {
+                return toNanos(matched.timeout(), matched.unit());
+            }
+        }
         if (method != null) {
             jakarta.ejb.AccessTimeout methodTimeout = method.getAnnotation(jakarta.ejb.AccessTimeout.class);
             if (methodTimeout != null) {
                 return toNanos(methodTimeout.value(), methodTimeout.unit());
+            }
+            Class<?> declClass = method.getDeclaringClass();
+            if (!declClass.isInterface() && declClass != beanClass) {
+                jakarta.ejb.AccessTimeout declClassTimeout = declClass.getAnnotation(jakarta.ejb.AccessTimeout.class);
+                if (declClassTimeout != null) {
+                    return toNanos(declClassTimeout.value(), declClassTimeout.unit());
+                }
             }
         }
         return toNanos(defaultAccessTimeout, defaultAccessTimeoutUnit);
@@ -153,6 +256,11 @@ public record EjbBeanDescriptor(
             TransactionAttribute methodTa = method.getAnnotation(TransactionAttribute.class);
             if (methodTa != null) {
                 return methodTa.value();
+            }
+            Class<?> declClass = method.getDeclaringClass();
+            if (!declClass.isInterface()) {
+                TransactionAttribute declClassTa = declClass.getAnnotation(TransactionAttribute.class);
+                return declClassTa != null ? declClassTa.value() : TransactionAttributeType.REQUIRED;
             }
         }
         return defaultTransactionAttribute;
@@ -223,8 +331,15 @@ public record EjbBeanDescriptor(
     }
 
     public boolean isAsynchronous(Method method) {
-        if (beanClass.isAnnotationPresent(Asynchronous.class)
-                || (method != null && method.isAnnotationPresent(Asynchronous.class))) {
+        if (method != null) {
+            if (method.isAnnotationPresent(Asynchronous.class)) {
+                return true;
+            }
+            Class<?> declClass = method.getDeclaringClass();
+            if (!declClass.isInterface() && declClass.isAnnotationPresent(Asynchronous.class)) {
+                return true;
+            }
+        } else if (beanClass.isAnnotationPresent(Asynchronous.class)) {
             return true;
         }
         if (xmlAsyncMethods != null && method != null) {
@@ -241,10 +356,7 @@ public record EjbBeanDescriptor(
         if (throwable == null) {
             return false;
         }
-        if (findXmlApplicationException(throwable.getClass()) != null) {
-            return true;
-        }
-        if (findApplicationException(throwable.getClass()) != null) {
+        if (resolveApplicationExceptionRollback(throwable.getClass()) != null) {
             return true;
         }
         return !(throwable instanceof RuntimeException)
@@ -256,46 +368,31 @@ public record EjbBeanDescriptor(
         if (throwable == null) {
             return false;
         }
-        EjbJarDescriptor.ApplicationExceptionXml xmlAppEx = findXmlApplicationException(throwable.getClass());
-        if (xmlAppEx != null) {
-            return xmlAppEx.rollback();
-        }
-        ApplicationException ann = findApplicationException(throwable.getClass());
-        return ann != null && ann.rollback();
+        Boolean rollback = resolveApplicationExceptionRollback(throwable.getClass());
+        return Boolean.TRUE.equals(rollback);
     }
 
-    private EjbJarDescriptor.ApplicationExceptionXml findXmlApplicationException(Class<?> exClass) {
-        if (xmlApplicationExceptions == null || xmlApplicationExceptions.isEmpty()) {
-            return null;
-        }
-        for (EjbJarDescriptor.ApplicationExceptionXml xml : xmlApplicationExceptions) {
-            if (exClass.getName().equals(xml.exceptionClass())) {
-                return xml;
-            }
-        }
-        for (Class<?> current = exClass.getSuperclass();
+    /**
+     * Walks the exception class hierarchy from most-specific to least-specific, checking XML
+     * {@code <application-exception>} before {@link ApplicationException} at each level.
+     * Stops immediately at the first declaration found; if it is on a superclass with
+     * {@code inherited=false}, returns {@code null} (not an application exception).
+     */
+    private Boolean resolveApplicationExceptionRollback(Class<?> exClass) {
+        for (Class<?> current = exClass;
              current != null && Throwable.class.isAssignableFrom(current);
              current = current.getSuperclass()) {
-            for (EjbJarDescriptor.ApplicationExceptionXml xml : xmlApplicationExceptions) {
-                if (xml.inherited() && current.getName().equals(xml.exceptionClass())) {
-                    return xml;
+            boolean isSelf = (current == exClass);
+            if (xmlApplicationExceptions != null) {
+                for (EjbJarDescriptor.ApplicationExceptionXml xml : xmlApplicationExceptions) {
+                    if (current.getName().equals(xml.exceptionClass())) {
+                        return (isSelf || xml.inherited()) ? xml.rollback() : null;
+                    }
                 }
             }
-        }
-        return null;
-    }
-
-    private static ApplicationException findApplicationException(Class<?> exClass) {
-        ApplicationException direct = exClass.getAnnotation(ApplicationException.class);
-        if (direct != null) {
-            return direct;
-        }
-        for (Class<?> current = exClass.getSuperclass();
-             current != null && Throwable.class.isAssignableFrom(current);
-             current = current.getSuperclass()) {
-            ApplicationException inherited = current.getAnnotation(ApplicationException.class);
-            if (inherited != null && inherited.inherited()) {
-                return inherited;
+            ApplicationException ann = current.getDeclaredAnnotation(ApplicationException.class);
+            if (ann != null) {
+                return (isSelf || ann.inherited()) ? ann.rollback() : null;
             }
         }
         return null;

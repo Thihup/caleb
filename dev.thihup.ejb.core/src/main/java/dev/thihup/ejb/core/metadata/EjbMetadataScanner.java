@@ -69,12 +69,20 @@ public final class EjbMetadataScanner {
     }
 
     public static Optional<EjbBeanDescriptor> scan(Class<?> beanClass, EjbJarDescriptor xmlDescriptor) {
+        return scan(beanClass, xmlDescriptor, null);
+    }
+
+    public static Optional<EjbBeanDescriptor> scan(Class<?> beanClass,
+                                                   EjbJarDescriptor xmlDescriptor,
+                                                   EjbJarDescriptor.SessionBeanXml explicitSessionXml) {
         EjbJarDescriptor effectiveXml = xmlDescriptor != null ? xmlDescriptor : EjbJarDescriptor.EMPTY;
         Stateless stateless = beanClass.getAnnotation(Stateless.class);
         Stateful stateful = beanClass.getAnnotation(Stateful.class);
         Singleton singleton = beanClass.getAnnotation(Singleton.class);
 
-        EjbJarDescriptor.SessionBeanXml xmlByClass = effectiveXml.findSessionBeanByClass(beanClass).orElse(null);
+        EjbJarDescriptor.SessionBeanXml xmlByClass = explicitSessionXml != null
+                ? explicitSessionXml
+                : effectiveXml.findSessionBeanByClass(beanClass).orElse(null);
 
         int kindCount = (stateless != null ? 1 : 0)
                 + (stateful != null ? 1 : 0)
@@ -113,7 +121,9 @@ public final class EjbMetadataScanner {
         }
 
         String ejbName = (rawName == null || rawName.isBlank()) ? beanClass.getSimpleName() : rawName;
-        EjbJarDescriptor.SessionBeanXml sessionXml = effectiveXml.findSessionBean(ejbName, beanClass).orElse(xmlByClass);
+        EjbJarDescriptor.SessionBeanXml sessionXml = explicitSessionXml != null
+                ? explicitSessionXml
+                : effectiveXml.findSessionBean(ejbName, beanClass).orElse(xmlByClass);
         if (sessionXml != null && sessionXml.ejbName() != null) {
             ejbName = sessionXml.ejbName();
         }
@@ -141,6 +151,10 @@ public final class EjbMetadataScanner {
         AccessTimeout timeoutAnn = findClassAnnotation(beanClass, AccessTimeout.class);
         long timeoutVal = timeoutAnn != null ? timeoutAnn.value() : -1L;
         TimeUnit timeoutUnit = timeoutAnn != null ? timeoutAnn.unit() : TimeUnit.MILLISECONDS;
+        if (sessionXml != null && sessionXml.accessTimeout() != null) {
+            timeoutVal = sessionXml.accessTimeout().timeout();
+            timeoutUnit = sessionXml.accessTimeout().unit();
+        }
 
         TransactionManagement tmAnn = findClassAnnotation(beanClass, TransactionManagement.class);
         TransactionManagementType tmType = tmAnn != null ? tmAnn.value() : TransactionManagementType.CONTAINER;
@@ -171,13 +185,15 @@ public final class EjbMetadataScanner {
 
         EjbBeanDescriptor.StatefulMetadata statefulMetadata = null;
         if (type == SessionBeanType.STATEFUL) {
-            statefulMetadata = scanStatefulMetadata(beanClass, stateful, tmType);
+            statefulMetadata = scanStatefulMetadata(beanClass, stateful, tmType, sessionXml);
         }
 
         EjbBeanDescriptor.TimerMetadata timerMetadata = scanTimerMetadata(beanClass, type);
         EjbBeanDescriptor.SecurityMetadata securityMetadata = scanSecurityMetadata(beanClass, ejbName, sessionXml, effectiveXml);
         List<EjbJarDescriptor.MethodSelector> xmlAsyncMethods =
                 sessionXml != null ? sessionXml.asyncMethods() : List.of();
+        List<EjbJarDescriptor.ConcurrentMethodXml> xmlConcurrentMethods =
+                sessionXml != null ? sessionXml.concurrentMethods() : List.of();
 
         return Optional.of(new EjbBeanDescriptor(
                 beanClass,
@@ -198,7 +214,8 @@ public final class EjbMetadataScanner {
                 securityMetadata,
                 effectiveXml.containerTransactionsFor(ejbName),
                 effectiveXml.applicationExceptions(),
-                xmlAsyncMethods
+                xmlAsyncMethods,
+                xmlConcurrentMethods
         ));
     }
 
@@ -379,7 +396,8 @@ public final class EjbMetadataScanner {
     private static EjbBeanDescriptor.StatefulMetadata scanStatefulMetadata(
             Class<?> beanClass,
             Stateful statefulAnn,
-            TransactionManagementType tmType) {
+            TransactionManagementType tmType,
+            EjbJarDescriptor.SessionBeanXml sessionXml) {
         StatefulTimeout stTimeout = beanClass.getAnnotation(StatefulTimeout.class);
         long timeoutNanos = -1L;
         if (stTimeout != null) {
@@ -400,6 +418,18 @@ public final class EjbMetadataScanner {
         Method beforeCompletion = findSingleSyncMethod(beanClass, BeforeCompletion.class, 0);
         Method afterCompletion = findSingleSyncMethod(beanClass, AfterCompletion.class, 1);
 
+        if (sessionXml != null) {
+            if (afterBegin == null && sessionXml.afterBeginMethod() != null) {
+                afterBegin = findMethodByNameAndParamCount(beanClass, sessionXml.afterBeginMethod(), 0);
+            }
+            if (beforeCompletion == null && sessionXml.beforeCompletionMethod() != null) {
+                beforeCompletion = findMethodByNameAndParamCount(beanClass, sessionXml.beforeCompletionMethod(), 0);
+            }
+            if (afterCompletion == null && sessionXml.afterCompletionMethod() != null) {
+                afterCompletion = findMethodByNameAndParamCount(beanClass, sessionXml.afterCompletionMethod(), 1);
+            }
+        }
+
         if (afterCompletion != null) {
             Class<?> paramType = afterCompletion.getParameterTypes()[0];
             if (paramType != boolean.class && paramType != Boolean.class) {
@@ -417,7 +447,8 @@ public final class EjbMetadataScanner {
                 implementsSync,
                 afterBegin,
                 beforeCompletion,
-                afterCompletion
+                afterCompletion,
+                sessionXml != null ? sessionXml.removeMethods() : List.of()
         );
 
         if (tmType == TransactionManagementType.BEAN && metadata.hasSessionSynchronization()) {
@@ -455,6 +486,19 @@ public final class EjbMetadataScanner {
                     + " on " + beanClass.getName() + " must declare " + expectedParamCount + " parameter(s)");
         }
         return method;
+    }
+
+    private static Method findMethodByNameAndParamCount(Class<?> beanClass, String methodName, int expectedParamCount) {
+        for (Class<?> current = beanClass; current != null && current != Object.class; current = current.getSuperclass()) {
+            for (Method m : current.getDeclaredMethods()) {
+                if (!m.isSynthetic() && !m.isBridge()
+                        && m.getName().equals(methodName)
+                        && m.getParameterCount() == expectedParamCount) {
+                    return m;
+                }
+            }
+        }
+        return null;
     }
 
     private static void validateLiteConstraints(Class<?> beanClass) {
@@ -498,7 +542,7 @@ public final class EjbMetadataScanner {
                         throw new EJBException("@Local target " + localIface.getName()
                                 + " on bean " + beanClass.getName() + " must be an interface");
                     }
-                    if (!localIface.isAssignableFrom(beanClass)) {
+                    if (!localIface.isAssignableFrom(beanClass) && !implementsAllInterfaceMethods(beanClass, localIface)) {
                         throw new EJBException("Bean " + beanClass.getName()
                                 + " does not implement @Local interface " + localIface.getName());
                     }
@@ -542,6 +586,22 @@ public final class EjbMetadataScanner {
             }
         }
         return candidates;
+    }
+
+    private static boolean implementsAllInterfaceMethods(Class<?> beanClass, Class<?> iface) {
+        for (Method m : iface.getMethods()) {
+            if (Modifier.isStatic(m.getModifiers())
+                    || m.isDefault()
+                    || m.getDeclaringClass() == Object.class) {
+                continue;
+            }
+            try {
+                beanClass.getMethod(m.getName(), m.getParameterTypes());
+            } catch (NoSuchMethodException ex) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean isExcludedInterface(Class<?> iface) {

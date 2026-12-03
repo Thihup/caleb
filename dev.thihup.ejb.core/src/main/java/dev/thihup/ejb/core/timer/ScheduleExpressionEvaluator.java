@@ -48,15 +48,17 @@ public final class ScheduleExpressionEvaluator {
      * @throws IllegalArgumentException if any field has invalid syntax or out-of-range values
      */
     public static CompiledSchedule compile(ScheduleExpression expression) {
-        Objects.requireNonNull(expression, "ScheduleExpression must not be null");
+        if (expression == null) {
+            throw new IllegalArgumentException("ScheduleExpression must not be null");
+        }
 
-        TimeFieldMatcher seconds = parseNumericField(defaultIfBlank(expression.getSecond(), "0"), 0, 59, null, false, "second");
-        TimeFieldMatcher minutes = parseNumericField(defaultIfBlank(expression.getMinute(), "0"), 0, 59, null, false, "minute");
-        TimeFieldMatcher hours = parseNumericField(defaultIfBlank(expression.getHour(), "0"), 0, 23, null, false, "hour");
-        DayOfMonthMatcher dayOfMonth = parseDayOfMonth(defaultIfBlank(expression.getDayOfMonth(), "*"));
-        TimeFieldMatcher months = parseNumericField(defaultIfBlank(expression.getMonth(), "*"), 1, 12, MONTH_NAMES, false, "month");
-        TimeFieldMatcher dayOfWeek = parseNumericField(defaultIfBlank(expression.getDayOfWeek(), "*"), 0, 6, DOW_NAMES, true, "dayOfWeek");
-        YearMatcher years = parseYear(defaultIfBlank(expression.getYear(), "*"));
+        TimeFieldMatcher seconds = parseNumericField(requireNonBlank(expression.getSecond(), "second"), 0, 59, null, false, "second");
+        TimeFieldMatcher minutes = parseNumericField(requireNonBlank(expression.getMinute(), "minute"), 0, 59, null, false, "minute");
+        TimeFieldMatcher hours = parseNumericField(requireNonBlank(expression.getHour(), "hour"), 0, 23, null, false, "hour");
+        DayOfMonthMatcher dayOfMonth = parseDayOfMonth(requireNonBlank(expression.getDayOfMonth(), "dayOfMonth"));
+        TimeFieldMatcher months = parseNumericField(requireNonBlank(expression.getMonth(), "month"), 1, 12, MONTH_NAMES, false, "month");
+        TimeFieldMatcher dayOfWeek = parseNumericField(requireNonBlank(expression.getDayOfWeek(), "dayOfWeek"), 0, 6, DOW_NAMES, true, "dayOfWeek");
+        YearMatcher years = parseYear(requireNonBlank(expression.getYear(), "year"));
 
         ZoneId zoneId = resolveZone(expression.getTimezone());
         Instant start = expression.getStart() != null ? expression.getStart().toInstant() : null;
@@ -80,8 +82,11 @@ public final class ScheduleExpressionEvaluator {
         }
     }
 
-    private static String defaultIfBlank(String value, String fallback) {
-        return (value == null || value.isBlank()) ? fallback : value.trim();
+    private static String requireNonBlank(String value, String fieldName) {
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException("ScheduleExpression field '" + fieldName + "' must not be null or blank");
+        }
+        return value.trim();
     }
 
     private static TimeFieldMatcher parseNumericField(String raw,

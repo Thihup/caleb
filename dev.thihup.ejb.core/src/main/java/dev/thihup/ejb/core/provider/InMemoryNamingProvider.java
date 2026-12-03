@@ -59,6 +59,11 @@ public class InMemoryNamingProvider implements NamingProvider {
         bindings.remove(normalize(name));
     }
 
+    @Override
+    public Map<String, Object> bindingsSnapshot() {
+        return Map.copyOf(bindings);
+    }
+
     private static String normalize(String name) {
         return name.trim();
     }
