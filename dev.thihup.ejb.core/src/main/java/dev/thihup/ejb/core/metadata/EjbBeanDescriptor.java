@@ -4,6 +4,7 @@ import jakarta.ejb.ApplicationException;
 import jakarta.ejb.Asynchronous;
 import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.LockType;
+import jakarta.ejb.Schedule;
 import jakarta.ejb.TransactionAttribute;
 import jakarta.ejb.TransactionAttributeType;
 import jakarta.ejb.TransactionManagementType;
@@ -31,8 +32,24 @@ public record EjbBeanDescriptor(
         TransactionAttributeType defaultTransactionAttribute,
         List<Class<?>> localInterfaces,
         boolean noInterfaceView,
-        StatefulMetadata statefulMetadata
+        StatefulMetadata statefulMetadata,
+        TimerMetadata timerMetadata
 ) {
+
+    public record ScheduledMethod(
+            Method method,
+            Schedule schedule
+    ) {
+    }
+
+    public record TimerMetadata(
+            Method timeoutMethod,
+            List<ScheduledMethod> scheduledMethods
+    ) {
+        public boolean hasTimers() {
+            return timeoutMethod != null || !scheduledMethods.isEmpty();
+        }
+    }
 
     public record StatefulMetadata(
             boolean passivationCapable,

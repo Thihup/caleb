@@ -17,11 +17,13 @@ module dev.thihup.ejb.core {
     exports dev.thihup.ejb.core.interceptor;
     exports dev.thihup.ejb.core.provider;
     exports dev.thihup.ejb.core.stateful;
+    exports dev.thihup.ejb.core.timer;
 
     opens dev.thihup.ejb.core.cdi;
     opens dev.thihup.ejb.core.context;
     opens dev.thihup.ejb.core.interceptor;
     opens dev.thihup.ejb.core.stateful;
+    opens dev.thihup.ejb.core.timer;
 
     uses dev.thihup.ejb.spi.TransactionProvider;
     uses dev.thihup.ejb.spi.SecurityContextProvider;

@@ -86,11 +86,11 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 - [x] Execute on `AsyncExecutorProvider`, propagate security caller identity (`SecurityContextProvider.captureContext()`), do **not** propagate caller transaction, activate synthetic CDI `RequestScoped` context during execution (`RequestContextController`).
 - [x] Propagate `Future.cancel(mayInterruptIfRunning)` to `SessionContext.wasCancelCalled()` (rejecting `wasCancelCalled()` outside `@Asynchronous` with `IllegalStateException`).
 
-### Phase 6: Non-Persistent Timer Service (Spec Chapter 18)
-- [ ] `TimerService` & `Timer` & `TimerHandle` implementation backed by `TimerStoreProvider` (non-persistent only in EJB Lite; `isPersistent() == false`, reject persistent timer creation with `EJBException` / `IllegalStateException` per Lite rules).
-- [ ] `@Timeout` callback discovery and invocation (`Timer` optional parameter), `@Schedule` / `@Schedules` automatic calendar-based timer registration during startup.
-- [ ] Full `ScheduleExpression` parser/evaluator (ranges, lists, increments, day-of-week, `Last`, `1st Mon`, timezone).
-- [ ] Transaction-aware timer creation/cancellation (`TransactionSynchronization`) and automatic `@Timeout` TX semantics (`REQUIRED` / `REQUIRES_NEW` / `NOT_SUPPORTED`).
+### Phase 6: Non-Persistent Timer Service (Spec Chapter 18) *(Implemented)*
+- [x] `TimerService` & `Timer` & `TimerHandle` implementation backed by `TimerStoreProvider` (non-persistent only in EJB Lite; `isPersistent() == false`, reject persistent timer creation with `EJBException` / `IllegalStateException` per Lite rules).
+- [x] `@Timeout` callback discovery and invocation (`Timer` optional parameter), `@Schedule` / `@Schedules` automatic calendar-based timer registration during startup.
+- [x] Full `ScheduleExpression` parser/evaluator (ranges, lists, increments, day-of-week, `Last`, `1st Mon`, timezone).
+- [x] Transaction-aware timer creation/cancellation (`TransactionSynchronization`) and automatic `@Timeout` TX semantics (`REQUIRED` / `REQUIRES_NEW` / `NOT_SUPPORTED`).
 
 ### Phase 7: Security, EJB Interceptors & Deployment Descriptor `ejb-jar.xml` (Spec Chapters 12, 17, 19)
 - [ ] `EjbSecurityInterceptor`: `@RolesAllowed`, `@PermitAll`, `@DenyAll`, `@DeclareRoles`, `@RunAs` (using `SecurityContextProvider.pushRunAs`).

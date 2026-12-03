@@ -18,12 +18,17 @@ import jakarta.ejb.LockType;
 import jakarta.ejb.PostActivate;
 import jakarta.ejb.PrePassivate;
 import jakarta.ejb.Remote;
+import jakarta.ejb.Schedule;
+import jakarta.ejb.Schedules;
 import jakarta.ejb.SessionSynchronization;
 import jakarta.ejb.Singleton;
 import jakarta.ejb.Startup;
 import jakarta.ejb.Stateful;
 import jakarta.ejb.StatefulTimeout;
 import jakarta.ejb.Stateless;
+import jakarta.ejb.TimedObject;
+import jakarta.ejb.Timer;
+import jakarta.ejb.Timeout;
 import jakarta.ejb.TransactionAttribute;
 import jakarta.ejb.TransactionAttributeType;
 import jakarta.ejb.TransactionManagement;
@@ -109,6 +114,8 @@ public final class EjbMetadataScanner {
             statefulMetadata = scanStatefulMetadata(beanClass, stateful, tmType);
         }
 
+        EjbBeanDescriptor.TimerMetadata timerMetadata = scanTimerMetadata(beanClass, type);
+
         return Optional.of(new EjbBeanDescriptor(
                 beanClass,
                 ejbName,
@@ -123,8 +130,93 @@ public final class EjbMetadataScanner {
                 defaultTa,
                 List.copyOf(localInterfaces),
                 noInterfaceView,
-                statefulMetadata
+                statefulMetadata,
+                timerMetadata
         ));
+    }
+
+    private static EjbBeanDescriptor.TimerMetadata scanTimerMetadata(Class<?> beanClass, SessionBeanType type) {
+        List<Method> timeoutMethods = findAnnotatedMethods(beanClass, Timeout.class);
+        boolean implementsTimedObject = TimedObject.class.isAssignableFrom(beanClass);
+
+        List<EjbBeanDescriptor.ScheduledMethod> scheduledMethods = new ArrayList<>();
+        for (Method method : allHierarchyDeclaredMethods(beanClass)) {
+            Schedules schedulesAnn = method.getAnnotation(Schedules.class);
+            Schedule scheduleAnn = method.getAnnotation(Schedule.class);
+            if (schedulesAnn != null) {
+                validateTimerCallbackMethod(beanClass, method, "@Schedules");
+                for (Schedule s : schedulesAnn.value()) {
+                    scheduledMethods.add(new EjbBeanDescriptor.ScheduledMethod(method, s));
+                }
+            } else if (scheduleAnn != null) {
+                validateTimerCallbackMethod(beanClass, method, "@Schedule");
+                scheduledMethods.add(new EjbBeanDescriptor.ScheduledMethod(method, scheduleAnn));
+            }
+        }
+
+        if (type == SessionBeanType.STATEFUL) {
+            if (!timeoutMethods.isEmpty() || implementsTimedObject || !scheduledMethods.isEmpty()) {
+                throw new EJBException("@Stateful bean " + beanClass.getName()
+                        + " cannot implement TimedObject or declare @Timeout, @Schedule, or @Schedules");
+            }
+            return new EjbBeanDescriptor.TimerMetadata(null, List.of());
+        }
+
+        if (timeoutMethods.size() > 1) {
+            throw new EJBException("Bean " + beanClass.getName() + " declares multiple @Timeout methods");
+        }
+
+        Method timeoutMethod = null;
+        if (implementsTimedObject) {
+            try {
+                timeoutMethod = beanClass.getMethod("ejbTimeout", Timer.class);
+            } catch (NoSuchMethodException e) {
+                throw new EJBException("TimedObject " + beanClass.getName() + " missing ejbTimeout(Timer)", e);
+            }
+        }
+        if (!timeoutMethods.isEmpty()) {
+            Method annotated = timeoutMethods.get(0);
+            validateTimerCallbackMethod(beanClass, annotated, "@Timeout");
+            if (timeoutMethod != null && !timeoutMethod.equals(annotated)) {
+                throw new EJBException("Bean " + beanClass.getName()
+                        + " cannot both implement TimedObject and declare @Timeout on a different method");
+            }
+            timeoutMethod = annotated;
+        }
+
+        return new EjbBeanDescriptor.TimerMetadata(timeoutMethod, List.copyOf(scheduledMethods));
+    }
+
+    private static void validateTimerCallbackMethod(Class<?> beanClass, Method method, String annotationName) {
+        if (Modifier.isStatic(method.getModifiers()) || Modifier.isFinal(method.getModifiers())) {
+            throw new EJBException(annotationName + " method " + method.getName() + " on "
+                    + beanClass.getName() + " must not be static or final");
+        }
+        if (method.getReturnType() != void.class) {
+            throw new EJBException(annotationName + " method " + method.getName() + " on "
+                    + beanClass.getName() + " must return void");
+        }
+        int paramCount = method.getParameterCount();
+        if (paramCount > 1 || (paramCount == 1 && method.getParameterTypes()[0] != Timer.class)) {
+            throw new EJBException(annotationName + " method " + method.getName() + " on "
+                    + beanClass.getName() + " must take 0 parameters or a single jakarta.ejb.Timer parameter");
+        }
+    }
+
+    private static List<Method> allHierarchyDeclaredMethods(Class<?> beanClass) {
+        List<Class<?>> hierarchy = new ArrayList<>();
+        for (Class<?> current = beanClass; current != null && current != Object.class; current = current.getSuperclass()) {
+            hierarchy.add(0, current);
+        }
+        List<Method> methods = new ArrayList<>();
+        for (Class<?> current : hierarchy) {
+            for (Method method : current.getDeclaredMethods()) {
+                if (!method.isSynthetic() && !method.isBridge()) {
+                    methods.add(method);
+                }
+            }
+        }
+        return methods;
     }
 
     private static EjbBeanDescriptor.StatefulMetadata scanStatefulMetadata(

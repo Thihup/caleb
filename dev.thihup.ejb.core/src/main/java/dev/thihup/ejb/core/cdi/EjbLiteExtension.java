@@ -5,6 +5,8 @@ import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.core.metadata.EjbMetadataScanner;
 import dev.thihup.ejb.core.metadata.SessionBeanType;
 import dev.thihup.ejb.core.stateful.StatefulInstanceManager;
+import dev.thihup.ejb.core.timer.EjbTimerService;
+import dev.thihup.ejb.core.timer.TimerManager;
 import dev.thihup.ejb.spi.AsyncExecutorProvider;
 import dev.thihup.ejb.spi.NamingProvider;
 import dev.thihup.ejb.spi.NamingReference;
@@ -17,6 +19,7 @@ import jakarta.ejb.SessionContext;
 import jakarta.ejb.Singleton;
 import jakarta.ejb.Stateful;
 import jakarta.ejb.Stateless;
+import jakarta.ejb.TimerService;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.context.ConversationScoped;
 import jakarta.enterprise.context.Dependent;
@@ -64,6 +67,7 @@ public class EjbLiteExtension implements Extension {
     private NamingProvider namingProvider;
     private AsyncExecutorProvider asyncExecutorProvider;
     private TimerStoreProvider timerStoreProvider;
+    private TimerManager timerManager;
 
     public EjbLiteExtension() {
     }
@@ -156,9 +160,24 @@ public class EjbLiteExtension implements Extension {
                 .scope(ApplicationScoped.class)
                 .createWith(ctx -> sessionContext);
 
+        this.timerManager = new TimerManager(timerStoreProvider, transactionProvider, beanManager, registry);
+        abd.addBean()
+                .beanClass(TimerManager.class)
+                .types(TimerManager.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> timerManager);
+
+        TimerService timerService = new EjbTimerService(timerManager);
+        abd.addBean()
+                .beanClass(EjbTimerService.class)
+                .types(TimerService.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> timerService);
+
         try {
             namingProvider.bind("java:comp/EJBContext", sessionContext);
             namingProvider.bind("java:comp/UserTransaction", transactionProvider.getUserTransaction());
+            namingProvider.bind("java:comp/TimerService", timerService);
         } catch (NamingException ex) {
             abd.addDefinitionError(new DeploymentException("Failed to bind EJB context JNDI entries", ex));
         }
@@ -196,6 +215,7 @@ public class EjbLiteExtension implements Extension {
                     initializeSingletonWithDependencies(descriptor, states, beanManager);
                 }
             }
+            timerManager.registerAutomaticTimers(registry.allDescriptors());
         } catch (RuntimeException | NamingException ex) {
             adv.addDeploymentProblem(new DeploymentException("Failed during EJB deployment validation", ex));
         }
@@ -233,6 +253,9 @@ public class EjbLiteExtension implements Extension {
     }
 
     public void beforeShutdown(@Observes BeforeShutdown bs) {
+        if (timerManager != null) {
+            timerManager.cancelAll();
+        }
         if (asyncExecutorProvider != null) {
             asyncExecutorProvider.shutdown();
         }

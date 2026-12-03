@@ -3,6 +3,7 @@ package dev.thihup.ejb.core.context;
 import dev.thihup.ejb.core.cdi.EjbName;
 import dev.thihup.ejb.core.cdi.EjbViewProxy;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
+import dev.thihup.ejb.core.metadata.SessionBeanType;
 import dev.thihup.ejb.spi.NamingProvider;
 import dev.thihup.ejb.spi.SecurityContextProvider;
 import dev.thihup.ejb.spi.TransactionProvider;
@@ -117,7 +118,14 @@ public class EjbSessionContext implements SessionContext {
 
     @Override
     public TimerService getTimerService() throws IllegalStateException {
-        throw new IllegalStateException("TimerService is scheduled for Phase 6 of Jakarta Beans Lite");
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame != null && frame.descriptor().type() == SessionBeanType.STATEFUL) {
+            throw new IllegalStateException("TimerService is not supported for @Stateful bean "
+                    + frame.descriptor().ejbName());
+        }
+        Bean<?> bean = beanManager.resolve(beanManager.getBeans(TimerService.class));
+        return (TimerService) beanManager.getReference(
+                bean, TimerService.class, beanManager.createCreationalContext(bean));
     }
 
     @Override

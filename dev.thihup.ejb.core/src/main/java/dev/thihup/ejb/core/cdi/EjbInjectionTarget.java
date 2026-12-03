@@ -1,6 +1,9 @@
 package dev.thihup.ejb.core.cdi;
 
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
+import dev.thihup.ejb.core.metadata.SessionBeanType;
+import dev.thihup.ejb.core.timer.EjbTimerService;
+import dev.thihup.ejb.core.timer.TimerManager;
 import dev.thihup.ejb.spi.NamingProvider;
 import dev.thihup.ejb.spi.TransactionProvider;
 import jakarta.annotation.Resource;
@@ -8,6 +11,7 @@ import jakarta.ejb.EJB;
 import jakarta.ejb.EJBContext;
 import jakarta.ejb.EJBException;
 import jakarta.ejb.SessionContext;
+import jakarta.ejb.TimerService;
 import jakarta.enterprise.context.spi.CreationalContext;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
@@ -30,6 +34,7 @@ import java.util.Set;
 public class EjbInjectionTarget<X> implements InjectionTarget<X> {
 
     private final InjectionTarget<X> delegate;
+    private final Class<?> targetClass;
     private final EjbRegistry registry;
     private final BeanManager beanManager;
     private final NamingProvider namingProvider;
@@ -46,6 +51,7 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
                               NamingProvider namingProvider,
                               TransactionProvider transactionProvider) {
         this.delegate = delegate;
+        this.targetClass = targetClass;
         this.registry = registry;
         this.beanManager = beanManager;
         this.namingProvider = namingProvider;
@@ -165,6 +171,21 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         }
         if (memberType == UserTransaction.class) {
             return transactionProvider.getUserTransaction();
+        }
+        if (memberType == TimerService.class) {
+            EjbBeanDescriptor ownerDescriptor = registry.findByClass(targetClass).orElse(null);
+            if (ownerDescriptor != null && ownerDescriptor.type() == SessionBeanType.STATEFUL) {
+                throw new IllegalStateException("TimerService is not allowed for @Stateful bean "
+                        + ownerDescriptor.ejbName());
+            }
+            if (ownerDescriptor != null) {
+                Bean<?> tmBean = beanManager.resolve(beanManager.getBeans(TimerManager.class));
+                TimerManager timerManager = (TimerManager) beanManager.getReference(
+                        tmBean, TimerManager.class, beanManager.createCreationalContext(tmBean));
+                return new EjbTimerService(timerManager, ownerDescriptor);
+            }
+            Bean<?> tsBean = beanManager.resolve(beanManager.getBeans(TimerService.class));
+            return beanManager.getReference(tsBean, TimerService.class, beanManager.createCreationalContext(tsBean));
         }
         String jndiName;
         if (!resource.lookup().isBlank()) {
