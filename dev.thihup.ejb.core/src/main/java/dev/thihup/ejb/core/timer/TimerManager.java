@@ -1,6 +1,8 @@
 package dev.thihup.ejb.core.timer;
 
 import dev.thihup.ejb.core.cdi.EjbRegistry;
+import dev.thihup.ejb.core.descriptor.EjbJarDescriptor;
+import dev.thihup.ejb.core.interceptor.EjbInterceptorChain;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.core.metadata.SessionBeanType;
 import dev.thihup.ejb.spi.TimerStoreProvider;
@@ -44,16 +46,26 @@ public class TimerManager {
     private final TransactionProvider transactionProvider;
     private final BeanManager beanManager;
     private final EjbRegistry registry;
+    private final EjbJarDescriptor xmlDescriptor;
     private final ConcurrentHashMap<String, EjbTimer> timers = new ConcurrentHashMap<>();
 
     public TimerManager(TimerStoreProvider timerStoreProvider,
                         TransactionProvider transactionProvider,
                         BeanManager beanManager,
                         EjbRegistry registry) {
+        this(timerStoreProvider, transactionProvider, beanManager, registry, EjbJarDescriptor.EMPTY);
+    }
+
+    public TimerManager(TimerStoreProvider timerStoreProvider,
+                        TransactionProvider transactionProvider,
+                        BeanManager beanManager,
+                        EjbRegistry registry,
+                        EjbJarDescriptor xmlDescriptor) {
         this.timerStoreProvider = Objects.requireNonNull(timerStoreProvider, "TimerStoreProvider must not be null");
         this.transactionProvider = Objects.requireNonNull(transactionProvider, "TransactionProvider must not be null");
         this.beanManager = Objects.requireNonNull(beanManager, "BeanManager must not be null");
         this.registry = Objects.requireNonNull(registry, "EjbRegistry must not be null");
+        this.xmlDescriptor = xmlDescriptor != null ? xmlDescriptor : EjbJarDescriptor.EMPTY;
     }
 
     public Timer createSingleActionTimer(EjbBeanDescriptor descriptor, long durationMs, TimerConfig config) {
@@ -371,11 +383,20 @@ public class TimerManager {
 
             Method method = timer.getCallbackMethod();
             method.setAccessible(true);
-            if (method.getParameterCount() == 1) {
-                method.invoke(instance, timer);
-            } else {
-                method.invoke(instance);
-            }
+            EjbInterceptorChain.invokeTimeoutWithAroundTimeout(
+                    descriptor,
+                    instance,
+                    method,
+                    timer,
+                    xmlDescriptor,
+                    beanManager,
+                    ic -> {
+                        if (method.getParameterCount() == 1) {
+                            return method.invoke(instance, ic.getParameters()[0]);
+                        }
+                        return method.invoke(instance);
+                    }
+            );
         } catch (InvocationTargetException ex) {
             throw ex.getCause() != null ? ex.getCause() : ex;
         } finally {

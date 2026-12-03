@@ -1,7 +1,13 @@
 package dev.thihup.ejb.core.metadata;
 
+import dev.thihup.ejb.core.descriptor.EjbJarDescriptor;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
+import jakarta.annotation.security.DeclareRoles;
+import jakarta.annotation.security.DenyAll;
+import jakarta.annotation.security.PermitAll;
+import jakarta.annotation.security.RolesAllowed;
+import jakarta.annotation.security.RunAs;
 import jakarta.ejb.AccessTimeout;
 import jakarta.ejb.AfterBegin;
 import jakarta.ejb.AfterCompletion;
@@ -37,11 +43,14 @@ import jakarta.ejb.TransactionManagementType;
 import java.io.Externalizable;
 import java.io.Serializable;
 import java.lang.annotation.Annotation;
+import java.lang.reflect.AnnotatedElement;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
@@ -54,6 +63,11 @@ public final class EjbMetadataScanner {
     }
 
     public static Optional<EjbBeanDescriptor> scan(Class<?> beanClass) {
+        return scan(beanClass, EjbJarDescriptor.EMPTY);
+    }
+
+    public static Optional<EjbBeanDescriptor> scan(Class<?> beanClass, EjbJarDescriptor xmlDescriptor) {
+        EjbJarDescriptor effectiveXml = xmlDescriptor != null ? xmlDescriptor : EjbJarDescriptor.EMPTY;
         Stateless stateless = beanClass.getAnnotation(Stateless.class);
         Stateful stateful = beanClass.getAnnotation(Stateful.class);
         Singleton singleton = beanClass.getAnnotation(Singleton.class);
@@ -85,6 +99,11 @@ public final class EjbMetadataScanner {
         }
 
         String ejbName = (rawName == null || rawName.isBlank()) ? beanClass.getSimpleName() : rawName;
+        EjbJarDescriptor.SessionBeanXml sessionXml = effectiveXml.findSessionBean(ejbName, beanClass).orElse(null);
+        if (sessionXml != null && sessionXml.ejbName() != null) {
+            ejbName = sessionXml.ejbName();
+        }
+
         boolean startup = beanClass.isAnnotationPresent(Startup.class);
 
         DependsOn dependsOnAnn = beanClass.getAnnotation(DependsOn.class);
@@ -102,6 +121,9 @@ public final class EjbMetadataScanner {
 
         TransactionManagement tmAnn = beanClass.getAnnotation(TransactionManagement.class);
         TransactionManagementType tmType = tmAnn != null ? tmAnn.value() : TransactionManagementType.CONTAINER;
+        if (sessionXml != null && sessionXml.transactionManagement() != null) {
+            tmType = sessionXml.transactionManagement();
+        }
 
         TransactionAttribute taAnn = beanClass.getAnnotation(TransactionAttribute.class);
         TransactionAttributeType defaultTa = taAnn != null ? taAnn.value() : TransactionAttributeType.REQUIRED;
@@ -115,6 +137,7 @@ public final class EjbMetadataScanner {
         }
 
         EjbBeanDescriptor.TimerMetadata timerMetadata = scanTimerMetadata(beanClass, type);
+        EjbBeanDescriptor.SecurityMetadata securityMetadata = scanSecurityMetadata(beanClass, ejbName, sessionXml, effectiveXml);
 
         return Optional.of(new EjbBeanDescriptor(
                 beanClass,
@@ -131,8 +154,65 @@ public final class EjbMetadataScanner {
                 List.copyOf(localInterfaces),
                 noInterfaceView,
                 statefulMetadata,
-                timerMetadata
+                timerMetadata,
+                securityMetadata,
+                effectiveXml.containerTransactionsFor(ejbName),
+                effectiveXml.applicationExceptions()
         ));
+    }
+
+    private static EjbBeanDescriptor.SecurityMetadata scanSecurityMetadata(
+            Class<?> beanClass,
+            String ejbName,
+            EjbJarDescriptor.SessionBeanXml sessionXml,
+            EjbJarDescriptor xmlDescriptor) {
+        EjbBeanDescriptor.SecurityPolicy classPolicy = resolveSecurityPolicyAnnotation(beanClass, "class " + beanClass.getName());
+        for (Method method : allHierarchyDeclaredMethods(beanClass)) {
+            resolveSecurityPolicyAnnotation(method, beanClass.getName() + "." + method.getName());
+        }
+
+        Set<String> declaredRoles = new LinkedHashSet<>();
+        DeclareRoles declareRolesAnn = beanClass.getAnnotation(DeclareRoles.class);
+        if (declareRolesAnn != null) {
+            declaredRoles.addAll(List.of(declareRolesAnn.value()));
+        }
+
+        String runAsRole = null;
+        RunAs runAsAnn = beanClass.getAnnotation(RunAs.class);
+        if (runAsAnn != null && !runAsAnn.value().isBlank()) {
+            runAsRole = runAsAnn.value().trim();
+        }
+        if (sessionXml != null && sessionXml.runAsRole() != null) {
+            runAsRole = sessionXml.runAsRole();
+        }
+
+        return new EjbBeanDescriptor.SecurityMetadata(
+                classPolicy != null ? classPolicy : EjbBeanDescriptor.SecurityPolicy.PERMIT_ALL,
+                Set.copyOf(declaredRoles),
+                runAsRole,
+                xmlDescriptor.methodPermissionsFor(ejbName),
+                xmlDescriptor.excludeListFor(ejbName)
+        );
+    }
+
+    private static EjbBeanDescriptor.SecurityPolicy resolveSecurityPolicyAnnotation(AnnotatedElement element, String label) {
+        boolean denyAll = element.isAnnotationPresent(DenyAll.class);
+        boolean permitAll = element.isAnnotationPresent(PermitAll.class);
+        RolesAllowed rolesAllowed = element.getAnnotation(RolesAllowed.class);
+        int count = (denyAll ? 1 : 0) + (permitAll ? 1 : 0) + (rolesAllowed != null ? 1 : 0);
+        if (count > 1) {
+            throw new EJBException("Conflicting security annotations (@DenyAll/@PermitAll/@RolesAllowed) on " + label);
+        }
+        if (denyAll) {
+            return EjbBeanDescriptor.SecurityPolicy.DENY_ALL;
+        }
+        if (permitAll) {
+            return EjbBeanDescriptor.SecurityPolicy.PERMIT_ALL;
+        }
+        if (rolesAllowed != null) {
+            return EjbBeanDescriptor.SecurityPolicy.rolesAllowed(Set.of(rolesAllowed.value()));
+        }
+        return null;
     }
 
     private static EjbBeanDescriptor.TimerMetadata scanTimerMetadata(Class<?> beanClass, SessionBeanType type) {

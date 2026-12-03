@@ -54,6 +54,10 @@ public class EjbConcurrencyInterceptor {
         }
 
         AtomicBoolean cancelFlag = EjbInvocationContext.consumePendingCancelFlag();
+        java.util.Map<String, Object> pendingContextData = EjbInvocationContext.consumePendingContextData();
+        if (pendingContextData != null) {
+            ctx.getContextData().putAll(pendingContextData);
+        }
         EjbInvocationContext.push(new EjbInvocationContext.Frame(
                 descriptor,
                 ctx.getTarget(),

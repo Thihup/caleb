@@ -1,6 +1,8 @@
 package dev.thihup.ejb.core.cdi;
 
 import dev.thihup.ejb.core.context.EjbSessionContext;
+import dev.thihup.ejb.core.descriptor.EjbJarDescriptor;
+import dev.thihup.ejb.core.descriptor.EjbJarXmlParser;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.core.metadata.EjbMetadataScanner;
 import dev.thihup.ejb.core.metadata.SessionBeanType;
@@ -8,6 +10,7 @@ import dev.thihup.ejb.core.stateful.StatefulInstanceManager;
 import dev.thihup.ejb.core.timer.EjbTimerService;
 import dev.thihup.ejb.core.timer.TimerManager;
 import dev.thihup.ejb.spi.AsyncExecutorProvider;
+import dev.thihup.ejb.spi.DeploymentDescriptorProvider;
 import dev.thihup.ejb.spi.NamingProvider;
 import dev.thihup.ejb.spi.NamingReference;
 import dev.thihup.ejb.spi.SecurityContextProvider;
@@ -62,14 +65,22 @@ public class EjbLiteExtension implements Extension {
 
     private final EjbRegistry registry = new EjbRegistry();
     private final StatefulInstanceManager statefulInstanceManager = new StatefulInstanceManager();
+    private final EjbJarDescriptor extraDescriptor;
+    private EjbJarDescriptor ejbJarDescriptor = EjbJarDescriptor.EMPTY;
     private TransactionProvider transactionProvider;
     private SecurityContextProvider securityContextProvider;
     private NamingProvider namingProvider;
     private AsyncExecutorProvider asyncExecutorProvider;
     private TimerStoreProvider timerStoreProvider;
+    private DeploymentDescriptorProvider deploymentDescriptorProvider;
     private TimerManager timerManager;
 
     public EjbLiteExtension() {
+        this(EjbJarDescriptor.EMPTY);
+    }
+
+    public EjbLiteExtension(EjbJarDescriptor extraDescriptor) {
+        this.extraDescriptor = extraDescriptor != null ? extraDescriptor : EjbJarDescriptor.EMPTY;
     }
 
     public void beforeBeanDiscovery(@Observes BeforeBeanDiscovery bbd) {
@@ -79,6 +90,11 @@ public class EjbLiteExtension implements Extension {
         this.namingProvider = SpiLoader.loadHighestPriority(NamingProvider.class, NamingProvider::priority, cl);
         this.asyncExecutorProvider = SpiLoader.loadHighestPriority(AsyncExecutorProvider.class, AsyncExecutorProvider::priority, cl);
         this.timerStoreProvider = SpiLoader.loadHighestPriority(TimerStoreProvider.class, TimerStoreProvider::priority, cl);
+        this.deploymentDescriptorProvider = SpiLoader.loadHighestPriority(
+                DeploymentDescriptorProvider.class, DeploymentDescriptorProvider::priority, cl);
+
+        EjbJarDescriptor parsed = EjbJarXmlParser.parse(deploymentDescriptorProvider.openEjbJarDescriptors(cl));
+        this.ejbJarDescriptor = parsed.merge(extraDescriptor);
 
         bbd.addStereotype(Stateless.class, Dependent.Literal.INSTANCE);
         bbd.addStereotype(Stateful.class, Dependent.Literal.INSTANCE);
@@ -93,7 +109,7 @@ public class EjbLiteExtension implements Extension {
             return;
         }
 
-        Optional<EjbBeanDescriptor> maybeDescriptor = EjbMetadataScanner.scan(beanClass);
+        Optional<EjbBeanDescriptor> maybeDescriptor = EjbMetadataScanner.scan(beanClass, ejbJarDescriptor);
         if (maybeDescriptor.isEmpty()) {
             return;
         }
@@ -160,7 +176,14 @@ public class EjbLiteExtension implements Extension {
                 .scope(ApplicationScoped.class)
                 .createWith(ctx -> sessionContext);
 
-        this.timerManager = new TimerManager(timerStoreProvider, transactionProvider, beanManager, registry);
+        abd.addBean()
+                .beanClass(EjbJarDescriptor.class)
+                .types(EjbJarDescriptor.class, Object.class)
+                .scope(Dependent.class)
+                .createWith(ctx -> ejbJarDescriptor);
+
+        this.timerManager = new TimerManager(
+                timerStoreProvider, transactionProvider, beanManager, registry, ejbJarDescriptor);
         abd.addBean()
                 .beanClass(TimerManager.class)
                 .types(TimerManager.class, Object.class)

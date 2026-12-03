@@ -12,15 +12,17 @@ module dev.thihup.ejb.core {
     requires java.xml;
 
     exports dev.thihup.ejb.core.cdi;
-    exports dev.thihup.ejb.core.metadata;
     exports dev.thihup.ejb.core.context;
+    exports dev.thihup.ejb.core.descriptor;
     exports dev.thihup.ejb.core.interceptor;
+    exports dev.thihup.ejb.core.metadata;
     exports dev.thihup.ejb.core.provider;
     exports dev.thihup.ejb.core.stateful;
     exports dev.thihup.ejb.core.timer;
 
     opens dev.thihup.ejb.core.cdi;
     opens dev.thihup.ejb.core.context;
+    opens dev.thihup.ejb.core.descriptor;
     opens dev.thihup.ejb.core.interceptor;
     opens dev.thihup.ejb.core.stateful;
     opens dev.thihup.ejb.core.timer;

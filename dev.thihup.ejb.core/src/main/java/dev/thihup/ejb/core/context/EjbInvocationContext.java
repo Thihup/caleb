@@ -16,6 +16,7 @@ public final class EjbInvocationContext {
     private static final ThreadLocal<Deque<Frame>> STACK = ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<Class<?>>> INVOKED_VIEW_STACK = ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<AtomicBoolean> PENDING_CANCEL_FLAG = new ThreadLocal<>();
+    private static final ThreadLocal<Map<String, Object>> PENDING_CONTEXT_DATA = new ThreadLocal<>();
 
     private EjbInvocationContext() {
     }
@@ -127,5 +128,21 @@ public final class EjbInvocationContext {
             PENDING_CANCEL_FLAG.remove();
         }
         return flag;
+    }
+
+    public static void setPendingContextData(Map<String, Object> contextData) {
+        if (contextData == null || contextData.isEmpty()) {
+            PENDING_CONTEXT_DATA.remove();
+        } else {
+            PENDING_CONTEXT_DATA.set(contextData);
+        }
+    }
+
+    public static Map<String, Object> consumePendingContextData() {
+        Map<String, Object> data = PENDING_CONTEXT_DATA.get();
+        if (data != null) {
+            PENDING_CONTEXT_DATA.remove();
+        }
+        return data;
     }
 }

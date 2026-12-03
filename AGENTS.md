@@ -92,10 +92,10 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 - [x] Full `ScheduleExpression` parser/evaluator (ranges, lists, increments, day-of-week, `Last`, `1st Mon`, timezone).
 - [x] Transaction-aware timer creation/cancellation (`TransactionSynchronization`) and automatic `@Timeout` TX semantics (`REQUIRED` / `REQUIRES_NEW` / `NOT_SUPPORTED`).
 
-### Phase 7: Security, EJB Interceptors & Deployment Descriptor `ejb-jar.xml` (Spec Chapters 12, 17, 19)
-- [ ] `EjbSecurityInterceptor`: `@RolesAllowed`, `@PermitAll`, `@DenyAll`, `@DeclareRoles`, `@RunAs` (using `SecurityContextProvider.pushRunAs`).
-- [ ] Interceptor ordering & `@AroundTimeout`, `@ExcludeClassInterceptors`, `@ExcludeDefaultInterceptors`.
-- [ ] XML StAX/DOM parser for `META-INF/ejb-jar.xml` and `WEB-INF/ejb-jar.xml` (via `DeploymentDescriptorProvider`) overriding/augmenting annotations (`assembly-descriptor`, `container-transaction`, `method-permission`, `exclude-list`, `application-exception`, `interceptor-binding`).
+### Phase 7: Security, EJB Interceptors & Deployment Descriptor `ejb-jar.xml` (Spec Chapters 12, 17, 19) *(Implemented)*
+- [x] `EjbSecurityInterceptor`: `@RolesAllowed`, `@PermitAll`, `@DenyAll`, `@DeclareRoles`, `@RunAs` (using `SecurityContextProvider.pushRunAs`).
+- [x] Interceptor ordering & `@AroundTimeout`, `@ExcludeClassInterceptors`, `@ExcludeDefaultInterceptors`.
+- [x] XML StAX/DOM parser for `META-INF/ejb-jar.xml` and `WEB-INF/ejb-jar.xml` (via `DeploymentDescriptorProvider`) overriding/augmenting annotations (`assembly-descriptor`, `container-transaction`, `method-permission`, `exclude-list`, `application-exception`, `interceptor-binding`).
 
 ### Phase 8: EJB 4.0 Lite TCK Certification & EJB 4.1 Upgrade
 - [ ] Integrate official Jakarta Enterprise Beans 4.0 TCK (`ejb30`/`ejb32` Lite subset) in `dev.thihup.ejb.tck` and resolve all spec edge cases.
