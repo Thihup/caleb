@@ -73,12 +73,12 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 - [x] `@EJB` and `@Resource` field/setter injection support (`beanName`, `beanInterface`, `lookup`, `SessionContext`, `EJBContext`, `UserTransaction`), including missing/ambiguity checks.
 - [x] Standard JNDI names registered via `NamingProvider` + `NamingReference`: `java:global/...`, `java:app/...`, `java:module/...`, `java:comp/EJBContext`, `java:comp/UserTransaction`, `java:comp/env/...`.
 
-### Phase 4: Transactions — CMT & BMT (Spec Chapter 13)
-- [ ] `EjbTransactionInterceptor`: `@TransactionManagement(CONTAINER | BEAN)` and `@TransactionAttribute(REQUIRED | REQUIRES_NEW | MANDATORY | SUPPORTS | NOT_SUPPORTED | NEVER)` at class and method level.
-- [ ] `@Stateless` / `@Singleton` / `@Stateful` exception classification:
-  - System exceptions (`RuntimeException`/`RemoteException` unless annotated `@ApplicationException`) -> log, mark TX rollback-only, discard bean instance, wrap in `EJBException`.
-  - Application exceptions (checked or `@ApplicationException(rollback=...)`) -> honor `rollback` attribute, preserve bean instance.
-- [ ] BMT (`TransactionManagementType.BEAN`) enforcement: forbid `UserTransaction` inside CMT (`IllegalStateException`), validate stateless/singleton BMT TX completion before method exit, allow stateful BMT TX across calls.
+### Phase 4: Transactions — CMT & BMT (Spec Chapter 13) *(Implemented)*
+- [x] `EjbTransactionInterceptor`: `@TransactionManagement(CONTAINER | BEAN)` and `@TransactionAttribute(REQUIRED | REQUIRES_NEW | MANDATORY | SUPPORTS | NOT_SUPPORTED | NEVER)` at class and method level.
+- [x] Exception classification:
+  - System exceptions (`RuntimeException`/`RemoteException` unless annotated `@ApplicationException`) -> mark TX rollback-only / rollback, wrap in `EJBException` or `EJBTransactionRolledbackException` (`@Stateful` discard handled with `EjbStatefulInterceptor`).
+  - Application exceptions (checked or `@ApplicationException(rollback=...)` including `inherited`) -> honor `rollback` attribute and preserve bean instance.
+- [x] BMT (`TransactionManagementType.BEAN`) enforcement: forbid `setRollbackOnly`/`getRollbackOnly` in BMT and `getUserTransaction` in CMT (`IllegalStateException`), validate stateless/singleton BMT TX completion before method exit, allow stateful BMT TX across calls.
 - [ ] Optional `dev.thihup.ejb.jta.narayana` adapter module implementing `TransactionProvider` for real XA/JTA production deployments.
 
 ### Phase 5: Local `@Asynchronous` Invocations (Spec Section 4.5)

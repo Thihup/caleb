@@ -1,5 +1,7 @@
 package dev.thihup.ejb.core.stateful;
 
+import jakarta.transaction.Transaction;
+
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -14,6 +16,7 @@ public class StatefulInstanceState {
     private volatile boolean invokedOnce;
     private volatile long lastAccessNanos;
     private volatile Object activeTransactionKey;
+    private volatile Transaction bmtTransaction;
 
     public StatefulInstanceState(long initialAccessNanos) {
         this.lastAccessNanos = initialAccessNanos;
@@ -70,5 +73,13 @@ public class StatefulInstanceState {
 
     public void setActiveTransactionKey(Object activeTransactionKey) {
         this.activeTransactionKey = activeTransactionKey;
+    }
+
+    public Transaction getBmtTransaction() {
+        return bmtTransaction;
+    }
+
+    public void setBmtTransaction(Transaction bmtTransaction) {
+        this.bmtTransaction = bmtTransaction;
     }
 }

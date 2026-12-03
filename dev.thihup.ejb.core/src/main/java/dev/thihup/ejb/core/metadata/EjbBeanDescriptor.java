@@ -3,6 +3,7 @@ package dev.thihup.ejb.core.metadata;
 import jakarta.ejb.ApplicationException;
 import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.LockType;
+import jakarta.ejb.TransactionAttribute;
 import jakarta.ejb.TransactionAttributeType;
 import jakarta.ejb.TransactionManagementType;
 
@@ -71,26 +72,50 @@ public record EjbBeanDescriptor(
         return toNanos(defaultAccessTimeout, defaultAccessTimeoutUnit);
     }
 
+    public TransactionAttributeType resolveTransactionAttribute(Method method) {
+        if (method != null) {
+            TransactionAttribute methodTa = method.getAnnotation(TransactionAttribute.class);
+            if (methodTa != null) {
+                return methodTa.value();
+            }
+        }
+        return defaultTransactionAttribute;
+    }
+
     public boolean isApplicationException(Throwable throwable) {
         if (throwable == null) {
             return false;
         }
-        Class<?> exClass = throwable.getClass();
+        if (findApplicationException(throwable.getClass()) != null) {
+            return true;
+        }
+        return !(throwable instanceof RuntimeException)
+                && !(throwable instanceof Error)
+                && !(throwable instanceof RemoteException);
+    }
+
+    public boolean shouldRollbackForApplicationException(Throwable throwable) {
+        if (throwable == null) {
+            return false;
+        }
+        ApplicationException ann = findApplicationException(throwable.getClass());
+        return ann != null && ann.rollback();
+    }
+
+    private static ApplicationException findApplicationException(Class<?> exClass) {
         ApplicationException direct = exClass.getAnnotation(ApplicationException.class);
         if (direct != null) {
-            return true;
+            return direct;
         }
         for (Class<?> current = exClass.getSuperclass();
              current != null && Throwable.class.isAssignableFrom(current);
              current = current.getSuperclass()) {
             ApplicationException inherited = current.getAnnotation(ApplicationException.class);
             if (inherited != null && inherited.inherited()) {
-                return true;
+                return inherited;
             }
         }
-        return !(throwable instanceof RuntimeException)
-                && !(throwable instanceof Error)
-                && !(throwable instanceof RemoteException);
+        return null;
     }
 
     public List<Class<?>> allClientViews() {

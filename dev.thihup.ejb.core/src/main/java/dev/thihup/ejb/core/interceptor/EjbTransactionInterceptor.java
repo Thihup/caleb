@@ -1,0 +1,260 @@
+package dev.thihup.ejb.core.interceptor;
+
+import dev.thihup.ejb.core.cdi.EjbManaged;
+import dev.thihup.ejb.core.cdi.EjbRegistry;
+import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
+import dev.thihup.ejb.core.metadata.SessionBeanType;
+import dev.thihup.ejb.core.stateful.StatefulInstanceManager;
+import dev.thihup.ejb.core.stateful.StatefulInstanceState;
+import dev.thihup.ejb.spi.TransactionProvider;
+import jakarta.annotation.Priority;
+import jakarta.ejb.EJBException;
+import jakarta.ejb.EJBTransactionRequiredException;
+import jakarta.ejb.EJBTransactionRolledbackException;
+import jakarta.ejb.TransactionAttributeType;
+import jakarta.ejb.TransactionManagementType;
+import jakarta.inject.Inject;
+import jakarta.interceptor.AroundInvoke;
+import jakarta.interceptor.Interceptor;
+import jakarta.interceptor.InvocationContext;
+import jakarta.transaction.Status;
+import jakarta.transaction.SystemException;
+import jakarta.transaction.Transaction;
+import jakarta.transaction.TransactionManager;
+
+/**
+ * Enforces Container-Managed (CMT) and Bean-Managed (BMT) transaction semantics
+ * and System vs Application exception handling per Jakarta Enterprise Beans 4.0 Spec Chapters 13 & 14.
+ */
+@EjbManaged
+@Interceptor
+@Priority(Interceptor.Priority.PLATFORM_BEFORE + 205)
+public class EjbTransactionInterceptor {
+
+    private final EjbRegistry registry;
+    private final TransactionProvider transactionProvider;
+    private final StatefulInstanceManager statefulManager;
+
+    @Inject
+    public EjbTransactionInterceptor(EjbRegistry registry,
+                                     TransactionProvider transactionProvider,
+                                     StatefulInstanceManager statefulManager) {
+        this.registry = registry;
+        this.transactionProvider = transactionProvider;
+        this.statefulManager = statefulManager;
+    }
+
+    @AroundInvoke
+    public Object aroundInvoke(InvocationContext ctx) throws Exception {
+        Object target = ctx.getTarget();
+        Class<?> targetClass = resolveBeanClass(target.getClass());
+        EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
+
+        if (descriptor == null) {
+            return ctx.proceed();
+        }
+
+        TransactionManager tm = transactionProvider.getTransactionManager();
+        if (descriptor.transactionManagement() == TransactionManagementType.BEAN) {
+            return invokeBmt(ctx, descriptor, target, tm);
+        }
+        return invokeCmt(ctx, descriptor, tm);
+    }
+
+    private Object invokeBmt(InvocationContext ctx,
+                             EjbBeanDescriptor descriptor,
+                             Object target,
+                             TransactionManager tm) throws Exception {
+        Transaction callerTx = hasActiveTx(tm) ? tm.suspend() : null;
+        StatefulInstanceState statefulState = descriptor.type() == SessionBeanType.STATEFUL
+                ? statefulManager.getOrCreateState(target)
+                : null;
+        try {
+            if (statefulState != null && statefulState.getBmtTransaction() != null) {
+                Transaction bmtTx = statefulState.getBmtTransaction();
+                statefulState.setBmtTransaction(null);
+                tm.resume(bmtTx);
+            }
+
+            Object result = ctx.proceed();
+
+            if (hasActiveTx(tm)) {
+                if (statefulState != null) {
+                    if (statefulState.isRemoved()) {
+                        tm.rollback();
+                    } else {
+                        statefulState.setBmtTransaction(tm.suspend());
+                    }
+                } else {
+                    tm.rollback();
+                    throw new EJBException("BMT " + descriptor.type() + " bean " + descriptor.ejbName()
+                            + " did not commit or roll back its transaction before method exit");
+                }
+            }
+            return result;
+        } catch (Throwable t) {
+            if (hasActiveTx(tm)) {
+                if (statefulState != null && !statefulState.isRemoved()) {
+                    statefulState.setBmtTransaction(tm.suspend());
+                } else {
+                    safeRollback(tm);
+                }
+            }
+            rethrow(t);
+            return null;
+        } finally {
+            if (callerTx != null) {
+                tm.resume(callerTx);
+            }
+        }
+    }
+
+    private Object invokeCmt(InvocationContext ctx,
+                             EjbBeanDescriptor descriptor,
+                             TransactionManager tm) throws Exception {
+        TransactionAttributeType attr = descriptor.resolveTransactionAttribute(ctx.getMethod());
+        boolean callerHasTx = hasActiveTx(tm);
+        Transaction suspended = null;
+        boolean startedTx = false;
+        boolean inCallerTx = false;
+
+        switch (attr) {
+            case MANDATORY -> {
+                if (!callerHasTx) {
+                    throw new EJBTransactionRequiredException("Transaction is required for @TransactionAttribute(MANDATORY) on "
+                            + descriptor.ejbName() + "." + ctx.getMethod().getName());
+                }
+                inCallerTx = true;
+            }
+            case NEVER -> {
+                if (callerHasTx) {
+                    throw new EJBException("Transaction is not allowed for @TransactionAttribute(NEVER) on "
+                            + descriptor.ejbName() + "." + ctx.getMethod().getName());
+                }
+            }
+            case NOT_SUPPORTED -> {
+                if (callerHasTx) {
+                    suspended = tm.suspend();
+                }
+            }
+            case REQUIRES_NEW -> {
+                if (callerHasTx) {
+                    suspended = tm.suspend();
+                }
+                tm.begin();
+                startedTx = true;
+            }
+            case REQUIRED -> {
+                if (!callerHasTx) {
+                    tm.begin();
+                    startedTx = true;
+                } else {
+                    inCallerTx = true;
+                }
+            }
+            case SUPPORTS -> inCallerTx = callerHasTx;
+        }
+
+        try {
+            Object result;
+            try {
+                result = ctx.proceed();
+            } catch (Throwable t) {
+                if (descriptor.isApplicationException(t)) {
+                    if (descriptor.shouldRollbackForApplicationException(t)) {
+                        if (startedTx) {
+                            safeRollback(tm);
+                        } else if (inCallerTx) {
+                            safeSetRollbackOnly(tm);
+                        }
+                    } else if (startedTx) {
+                        completeStartedTx(tm);
+                    }
+                    rethrow(t);
+                    return null;
+                }
+
+                // System exception (Spec 14.3)
+                if (startedTx) {
+                    safeRollback(tm);
+                    throw (t instanceof EJBException ex) ? ex : new EJBException(asException(t));
+                }
+                if (inCallerTx) {
+                    safeSetRollbackOnly(tm);
+                    throw (t instanceof EJBTransactionRolledbackException ex)
+                            ? ex
+                            : new EJBTransactionRolledbackException(
+                                    "Transaction rolled back due to system exception", asException(t));
+                }
+                throw (t instanceof EJBException ex) ? ex : new EJBException(asException(t));
+            }
+
+            if (startedTx) {
+                completeStartedTx(tm);
+            }
+            return result;
+        } finally {
+            if (suspended != null) {
+                tm.resume(suspended);
+            }
+        }
+    }
+
+    private static boolean hasActiveTx(TransactionManager tm) throws SystemException {
+        return tm != null && tm.getStatus() != Status.STATUS_NO_TRANSACTION;
+    }
+
+    private static void completeStartedTx(TransactionManager tm) throws Exception {
+        int status = tm.getStatus();
+        if (status == Status.STATUS_MARKED_ROLLBACK) {
+            tm.rollback();
+        } else if (status == Status.STATUS_ACTIVE) {
+            tm.commit();
+        }
+    }
+
+    private static void safeRollback(TransactionManager tm) {
+        try {
+            if (hasActiveTx(tm)) {
+                tm.rollback();
+            }
+        } catch (SystemException ignored) {
+            // Suppress secondary rollback failure
+        }
+    }
+
+    private static void safeSetRollbackOnly(TransactionManager tm) {
+        try {
+            if (hasActiveTx(tm)) {
+                tm.setRollbackOnly();
+            }
+        } catch (SystemException ignored) {
+            // Suppress secondary rollback-only failure
+        }
+    }
+
+    private static Exception asException(Throwable t) {
+        if (t instanceof Exception ex) {
+            return ex;
+        }
+        return new RuntimeException(t);
+    }
+
+    private static void rethrow(Throwable t) throws Exception {
+        if (t instanceof Exception ex) {
+            throw ex;
+        }
+        if (t instanceof Error err) {
+            throw err;
+        }
+        throw new EJBException(new RuntimeException(t));
+    }
+
+    private static Class<?> resolveBeanClass(Class<?> candidate) {
+        Class<?> current = candidate;
+        while (current != null && current.getName().contains("$Proxy$")) {
+            current = current.getSuperclass();
+        }
+        return current != null ? current : candidate;
+    }
+}
