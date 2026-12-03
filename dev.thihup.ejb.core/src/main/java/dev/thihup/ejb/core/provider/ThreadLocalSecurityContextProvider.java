@@ -6,6 +6,7 @@ import java.security.Principal;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Default {@link SecurityContextProvider} using ThreadLocal state for standalone/SE usage
@@ -77,6 +78,45 @@ public class ThreadLocalSecurityContextProvider implements SecurityContextProvid
             if (stack.isEmpty()) {
                 RUN_AS_STACK.remove();
             }
+        };
+    }
+
+    @Override
+    public Supplier<AutoCloseable> captureContext() {
+        SecurityIdentity capturedIdentity = CURRENT_IDENTITY.get();
+        Deque<String> capturedRunAs = RUN_AS_STACK.get();
+        Deque<String> runAsSnapshot = capturedRunAs.isEmpty() ? null : new ArrayDeque<>(capturedRunAs);
+        if (capturedRunAs.isEmpty()) {
+            RUN_AS_STACK.remove();
+        }
+        return () -> {
+            SecurityIdentity prevIdentity = CURRENT_IDENTITY.get();
+            Deque<String> prevRunAs = RUN_AS_STACK.get();
+            Deque<String> prevRunAsCopy = prevRunAs.isEmpty() ? null : new ArrayDeque<>(prevRunAs);
+
+            if (capturedIdentity != null) {
+                CURRENT_IDENTITY.set(capturedIdentity);
+            } else {
+                CURRENT_IDENTITY.remove();
+            }
+            if (runAsSnapshot != null) {
+                RUN_AS_STACK.set(new ArrayDeque<>(runAsSnapshot));
+            } else {
+                RUN_AS_STACK.remove();
+            }
+
+            return () -> {
+                if (prevIdentity != null) {
+                    CURRENT_IDENTITY.set(prevIdentity);
+                } else {
+                    CURRENT_IDENTITY.remove();
+                }
+                if (prevRunAsCopy != null) {
+                    RUN_AS_STACK.set(prevRunAsCopy);
+                } else {
+                    RUN_AS_STACK.remove();
+                }
+            };
         };
     }
 }

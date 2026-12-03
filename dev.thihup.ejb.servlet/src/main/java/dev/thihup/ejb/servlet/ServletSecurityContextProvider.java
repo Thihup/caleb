@@ -6,6 +6,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.security.Principal;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.function.Supplier;
 
 /**
  * {@link SecurityContextProvider} backed by the active {@link HttpServletRequest}
@@ -15,6 +16,7 @@ public class ServletSecurityContextProvider implements SecurityContextProvider {
 
     private static final Principal ANONYMOUS = () -> "ANONYMOUS";
     private static final ThreadLocal<Deque<String>> RUN_AS_STACK = ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<Principal> ASYNC_PRINCIPAL = new ThreadLocal<>();
 
     public ServletSecurityContextProvider() {
     }
@@ -35,7 +37,8 @@ public class ServletSecurityContextProvider implements SecurityContextProvider {
         if (request != null && request.getUserPrincipal() != null) {
             return request.getUserPrincipal();
         }
-        return ANONYMOUS;
+        Principal asyncPrincipal = ASYNC_PRINCIPAL.get();
+        return asyncPrincipal != null ? asyncPrincipal : ANONYMOUS;
     }
 
     @Override
@@ -60,6 +63,46 @@ public class ServletSecurityContextProvider implements SecurityContextProvider {
             if (stack.isEmpty()) {
                 RUN_AS_STACK.remove();
             }
+        };
+    }
+
+    @Override
+    public Supplier<AutoCloseable> captureContext() {
+        HttpServletRequest request = ServletEjbBridgeListener.currentRequest();
+        Principal principal = request != null ? request.getUserPrincipal() : ASYNC_PRINCIPAL.get();
+        Deque<String> currentRunAs = RUN_AS_STACK.get();
+        Deque<String> runAsSnapshot = currentRunAs.isEmpty() ? null : new ArrayDeque<>(currentRunAs);
+        if (currentRunAs.isEmpty()) {
+            RUN_AS_STACK.remove();
+        }
+        return () -> {
+            Principal prevPrincipal = ASYNC_PRINCIPAL.get();
+            Deque<String> prevRunAs = RUN_AS_STACK.get();
+            Deque<String> prevRunAsCopy = prevRunAs.isEmpty() ? null : new ArrayDeque<>(prevRunAs);
+
+            if (principal != null) {
+                ASYNC_PRINCIPAL.set(principal);
+            } else {
+                ASYNC_PRINCIPAL.remove();
+            }
+            if (runAsSnapshot != null) {
+                RUN_AS_STACK.set(new ArrayDeque<>(runAsSnapshot));
+            } else {
+                RUN_AS_STACK.remove();
+            }
+
+            return () -> {
+                if (prevPrincipal != null) {
+                    ASYNC_PRINCIPAL.set(prevPrincipal);
+                } else {
+                    ASYNC_PRINCIPAL.remove();
+                }
+                if (prevRunAsCopy != null) {
+                    RUN_AS_STACK.set(prevRunAsCopy);
+                } else {
+                    RUN_AS_STACK.remove();
+                }
+            };
         };
     }
 }

@@ -15,6 +15,7 @@ public final class EjbInvocationContext {
 
     private static final ThreadLocal<Deque<Frame>> STACK = ThreadLocal.withInitial(ArrayDeque::new);
     private static final ThreadLocal<Deque<Class<?>>> INVOKED_VIEW_STACK = ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<AtomicBoolean> PENDING_CANCEL_FLAG = new ThreadLocal<>();
 
     private EjbInvocationContext() {
     }
@@ -23,17 +24,20 @@ public final class EjbInvocationContext {
         private final EjbBeanDescriptor descriptor;
         private final Object target;
         private final Class<?> invokedBusinessInterface;
+        private final boolean asyncInvocation;
         private final AtomicBoolean cancelCalled;
         private final Map<String, Object> contextData;
 
         public Frame(EjbBeanDescriptor descriptor,
                      Object target,
                      Class<?> invokedBusinessInterface,
+                     boolean asyncInvocation,
                      AtomicBoolean cancelCalled,
                      Map<String, Object> contextData) {
             this.descriptor = descriptor;
             this.target = target;
             this.invokedBusinessInterface = invokedBusinessInterface;
+            this.asyncInvocation = asyncInvocation;
             this.cancelCalled = cancelCalled != null ? cancelCalled : new AtomicBoolean(false);
             this.contextData = contextData != null ? contextData : new HashMap<>();
         }
@@ -48,6 +52,10 @@ public final class EjbInvocationContext {
 
         public Class<?> invokedBusinessInterface() {
             return invokedBusinessInterface;
+        }
+
+        public boolean asyncInvocation() {
+            return asyncInvocation;
         }
 
         public AtomicBoolean cancelCalled() {
@@ -103,5 +111,21 @@ public final class EjbInvocationContext {
             INVOKED_VIEW_STACK.remove();
         }
         return top;
+    }
+
+    public static void setPendingCancelFlag(AtomicBoolean cancelFlag) {
+        if (cancelFlag == null) {
+            PENDING_CANCEL_FLAG.remove();
+        } else {
+            PENDING_CANCEL_FLAG.set(cancelFlag);
+        }
+    }
+
+    public static AtomicBoolean consumePendingCancelFlag() {
+        AtomicBoolean flag = PENDING_CANCEL_FLAG.get();
+        if (flag != null) {
+            PENDING_CANCEL_FLAG.remove();
+        }
+        return flag;
     }
 }

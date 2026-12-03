@@ -170,8 +170,8 @@ public class EjbSessionContext implements SessionContext {
     @Override
     public boolean wasCancelCalled() throws IllegalStateException {
         EjbInvocationContext.Frame frame = EjbInvocationContext.current();
-        if (frame == null) {
-            throw new IllegalStateException("No active EJB invocation on current thread");
+        if (frame == null || !frame.asyncInvocation()) {
+            throw new IllegalStateException("wasCancelCalled() may only be called from an @Asynchronous method");
         }
         return frame.cancelCalled().get();
     }

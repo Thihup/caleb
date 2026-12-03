@@ -81,10 +81,10 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 - [x] BMT (`TransactionManagementType.BEAN`) enforcement: forbid `setRollbackOnly`/`getRollbackOnly` in BMT and `getUserTransaction` in CMT (`IllegalStateException`), validate stateless/singleton BMT TX completion before method exit, allow stateful BMT TX across calls.
 - [ ] Optional `dev.thihup.ejb.jta.narayana` adapter module implementing `TransactionProvider` for real XA/JTA production deployments.
 
-### Phase 5: Local `@Asynchronous` Invocations (Spec Section 4.5)
-- [ ] `EjbAsyncInterceptor`: intercept `@Asynchronous` methods returning `void` or `Future<V>` (`AsyncResult<V>`).
-- [ ] Execute on `AsyncExecutorProvider`, propagate security caller identity (`SecurityContextProvider`), do **not** propagate caller transaction, activate synthetic CDI `RequestScoped` context during execution (via Weld/CDI `RequestContextController`).
-- [ ] Propagate `Future.cancel(mayInterruptIfRunning)` to `SessionContext.wasCancelCalled()`.
+### Phase 5: Local `@Asynchronous` Invocations (Spec Section 4.5) *(Implemented)*
+- [x] `EjbAsyncInterceptor`: intercept `@Asynchronous` class/method invocations returning `void` or `Future<V>` (`AsyncResult<V>`), validating return types at deployment.
+- [x] Execute on `AsyncExecutorProvider`, propagate security caller identity (`SecurityContextProvider.captureContext()`), do **not** propagate caller transaction, activate synthetic CDI `RequestScoped` context during execution (`RequestContextController`).
+- [x] Propagate `Future.cancel(mayInterruptIfRunning)` to `SessionContext.wasCancelCalled()` (rejecting `wasCancelCalled()` outside `@Asynchronous` with `IllegalStateException`).
 
 ### Phase 6: Non-Persistent Timer Service (Spec Chapter 18)
 - [ ] `TimerService` & `Timer` & `TimerHandle` implementation backed by `TimerStoreProvider` (non-persistent only in EJB Lite; `isPersistent() == false`, reject persistent timer creation with `EJBException` / `IllegalStateException` per Lite rules).

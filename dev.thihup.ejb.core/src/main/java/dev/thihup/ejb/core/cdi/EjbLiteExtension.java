@@ -136,6 +136,18 @@ public class EjbLiteExtension implements Extension {
                 .scope(ApplicationScoped.class)
                 .createWith(ctx -> namingProvider);
 
+        abd.addBean()
+                .beanClass(AsyncExecutorProvider.class)
+                .types(AsyncExecutorProvider.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> asyncExecutorProvider);
+
+        abd.addBean()
+                .beanClass(SecurityContextProvider.class)
+                .types(SecurityContextProvider.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> securityContextProvider);
+
         SessionContext sessionContext = new EjbSessionContext(
                 transactionProvider, securityContextProvider, namingProvider, beanManager);
         abd.addBean()

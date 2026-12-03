@@ -1,6 +1,7 @@
 package dev.thihup.ejb.core.metadata;
 
 import jakarta.ejb.ApplicationException;
+import jakarta.ejb.Asynchronous;
 import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.LockType;
 import jakarta.ejb.TransactionAttribute;
@@ -80,6 +81,11 @@ public record EjbBeanDescriptor(
             }
         }
         return defaultTransactionAttribute;
+    }
+
+    public boolean isAsynchronous(Method method) {
+        return beanClass.isAnnotationPresent(Asynchronous.class)
+                || (method != null && method.isAnnotationPresent(Asynchronous.class));
     }
 
     public boolean isApplicationException(Throwable throwable) {

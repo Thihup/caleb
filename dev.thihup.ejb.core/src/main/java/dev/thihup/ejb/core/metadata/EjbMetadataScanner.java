@@ -1,9 +1,11 @@
 package dev.thihup.ejb.core.metadata;
 
+import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import jakarta.ejb.AccessTimeout;
 import jakarta.ejb.AfterBegin;
 import jakarta.ejb.AfterCompletion;
+import jakarta.ejb.Asynchronous;
 import jakarta.ejb.BeforeCompletion;
 import jakarta.ejb.ConcurrencyManagement;
 import jakarta.ejb.ConcurrencyManagementType;
@@ -31,9 +33,11 @@ import java.io.Externalizable;
 import java.io.Serializable;
 import java.lang.annotation.Annotation;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -218,6 +222,25 @@ public final class EjbMetadataScanner {
             if (iface.isAnnotationPresent(Remote.class)) {
                 throw new EJBException("@Remote interface " + iface.getName()
                         + " is not supported in Jakarta Enterprise Beans Lite on bean " + beanClass.getName());
+            }
+        }
+        boolean classAsync = beanClass.isAnnotationPresent(Asynchronous.class);
+        for (Method method : beanClass.getMethods()) {
+            if (method.getDeclaringClass() == Object.class || Modifier.isStatic(method.getModifiers())) {
+                continue;
+            }
+            if (method.isAnnotationPresent(PostConstruct.class)
+                    || method.isAnnotationPresent(PreDestroy.class)
+                    || method.isAnnotationPresent(PrePassivate.class)
+                    || method.isAnnotationPresent(PostActivate.class)) {
+                continue;
+            }
+            if (classAsync || method.isAnnotationPresent(Asynchronous.class)) {
+                Class<?> returnType = method.getReturnType();
+                if (returnType != void.class && returnType != Future.class) {
+                    throw new EJBException("@Asynchronous method " + beanClass.getName() + "." + method.getName()
+                            + " must return void or java.util.concurrent.Future, found " + returnType.getName());
+                }
             }
         }
     }

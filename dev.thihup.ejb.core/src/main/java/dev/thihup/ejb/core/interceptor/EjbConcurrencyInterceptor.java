@@ -17,6 +17,7 @@ import jakarta.interceptor.InvocationContext;
 
 import java.lang.reflect.Method;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
@@ -52,11 +53,13 @@ public class EjbConcurrencyInterceptor {
                     : descriptor.beanClass();
         }
 
+        AtomicBoolean cancelFlag = EjbInvocationContext.consumePendingCancelFlag();
         EjbInvocationContext.push(new EjbInvocationContext.Frame(
                 descriptor,
                 ctx.getTarget(),
                 invokedView,
-                null,
+                cancelFlag != null,
+                cancelFlag,
                 ctx.getContextData()
         ));
         try {
