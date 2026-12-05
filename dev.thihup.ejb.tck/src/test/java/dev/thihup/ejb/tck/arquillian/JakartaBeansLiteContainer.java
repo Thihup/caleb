@@ -29,7 +29,9 @@ import org.jboss.shrinkwrap.api.asset.Asset;
 import org.jboss.shrinkwrap.api.asset.ClassAsset;
 
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -64,14 +66,19 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
 
             ClassLoader classLoader = Thread.currentThread().getContextClassLoader();
             Set<Class<?>> beanClasses = new LinkedHashSet<>();
+            Set<Class<?>> allArchiveClasses = new LinkedHashSet<>();
+            List<TckPersistenceManager.PersistenceUnitSpec> persistenceUnits = new ArrayList<>();
             addCoreInterceptors(beanClasses);
 
-            EjbJarDescriptor xmlDescriptor = collectArchiveContents(archive, classLoader, beanClasses);
+            EjbJarDescriptor xmlDescriptor = collectArchiveContents(
+                    archive, classLoader, beanClasses, allArchiveClasses, persistenceUnits);
+            TckPersistenceManager persistenceManager = new TckPersistenceManager(
+                    persistenceUnits, allArchiveClasses, xmlDescriptor, classLoader);
 
             SeContainer container = SeContainerInitializer.newInstance()
                     .disableDiscovery()
                     .addProperty("org.jboss.weld.proxy.ignoreFinalMethods", ".*")
-                    .addExtensions(new EjbLiteExtension(xmlDescriptor))
+                    .addExtensions(new EjbLiteExtension(xmlDescriptor), new TckPersistenceExtension(persistenceManager))
                     .addBeanClasses(beanClasses.toArray(Class<?>[]::new))
                     .initialize();
 
@@ -87,7 +94,8 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
                     namingProvider,
                     transactionProvider,
                     moduleName,
-                    classLoader
+                    classLoader,
+                    persistenceManager
             ));
             return new ProtocolMetaData();
         } catch (Throwable ex) {
@@ -111,6 +119,13 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
                 // Best-effort container shutdown
             }
         }
+        if (deployment != null && deployment.persistenceManager() != null) {
+            try {
+                deployment.persistenceManager().close();
+            } catch (RuntimeException ignored) {
+                // Best-effort persistence shutdown
+            }
+        }
         if (previousModuleName == null) {
             System.clearProperty(MODULE_NAME_PROPERTY);
         } else {
@@ -127,9 +142,12 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
         beanClasses.add(EjbXmlInterceptor.class);
     }
 
-    private static EjbJarDescriptor collectArchiveContents(Archive<?> archive,
-                                                           ClassLoader classLoader,
-                                                           Set<Class<?>> beanClasses) {
+    private static EjbJarDescriptor collectArchiveContents(
+            Archive<?> archive,
+            ClassLoader classLoader,
+            Set<Class<?>> beanClasses,
+            Set<Class<?>> allArchiveClasses,
+            List<TckPersistenceManager.PersistenceUnitSpec> persistenceUnits) {
         EjbJarDescriptor xmlDescriptor = EjbJarDescriptor.EMPTY;
         for (Map.Entry<ArchivePath, Node> entry : archive.getContent().entrySet()) {
             String path = entry.getKey().get();
@@ -138,8 +156,8 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
                 continue;
             }
             if (asset instanceof ArchiveAsset nestedArchive) {
-                xmlDescriptor = xmlDescriptor.merge(
-                        collectArchiveContents(nestedArchive.getArchive(), classLoader, beanClasses));
+                xmlDescriptor = xmlDescriptor.merge(collectArchiveContents(
+                        nestedArchive.getArchive(), classLoader, beanClasses, allArchiveClasses, persistenceUnits));
                 continue;
             }
             if (isEjbJarXml(path)) {
@@ -150,13 +168,21 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
                 xmlDescriptor = xmlDescriptor.merge(EjbJarXmlParser.parseWebXml(asset.openStream()));
                 continue;
             }
+            if (isPersistenceXml(path)) {
+                persistenceUnits.addAll(TckPersistenceManager.parsePersistenceXml(asset.openStream()));
+                continue;
+            }
             if (asset instanceof ClassAsset classAsset) {
-                considerBeanClass(classAsset.getSource(), beanClasses);
+                Class<?> cls = classAsset.getSource();
+                allArchiveClasses.add(cls);
+                considerBeanClass(cls, beanClasses);
             } else if (path.endsWith(".class")) {
                 String className = toClassName(path);
                 if (className != null) {
                     try {
-                        considerBeanClass(Class.forName(className, false, classLoader), beanClasses);
+                        Class<?> cls = Class.forName(className, false, classLoader);
+                        allArchiveClasses.add(cls);
+                        considerBeanClass(cls, beanClasses);
                     } catch (Throwable ignored) {
                         // Skip classes whose optional container dependencies (e.g., JSF/JSP) are absent
                     }
@@ -172,6 +198,10 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
 
     private static boolean isWebXml(String path) {
         return "/WEB-INF/web.xml".equals(path);
+    }
+
+    private static boolean isPersistenceXml(String path) {
+        return "/META-INF/persistence.xml".equals(path) || "/WEB-INF/classes/META-INF/persistence.xml".equals(path);
     }
 
     private static String toClassName(String path) {

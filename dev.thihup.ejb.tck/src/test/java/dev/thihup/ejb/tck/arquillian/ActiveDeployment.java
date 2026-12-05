@@ -22,6 +22,7 @@ public final class ActiveDeployment {
     private final TransactionProvider transactionProvider;
     private final String moduleName;
     private final ClassLoader classLoader;
+    private final TckPersistenceManager persistenceManager;
 
     public ActiveDeployment(SeContainer container,
                             BeanManager beanManager,
@@ -29,7 +30,8 @@ public final class ActiveDeployment {
                             NamingProvider namingProvider,
                             TransactionProvider transactionProvider,
                             String moduleName,
-                            ClassLoader classLoader) {
+                            ClassLoader classLoader,
+                            TckPersistenceManager persistenceManager) {
         this.container = container;
         this.beanManager = beanManager;
         this.registry = registry;
@@ -37,6 +39,7 @@ public final class ActiveDeployment {
         this.transactionProvider = transactionProvider;
         this.moduleName = moduleName;
         this.classLoader = classLoader;
+        this.persistenceManager = persistenceManager;
     }
 
     public static void set(ActiveDeployment deployment) {
@@ -77,5 +80,9 @@ public final class ActiveDeployment {
 
     public ClassLoader classLoader() {
         return classLoader;
+    }
+
+    TckPersistenceManager persistenceManager() {
+        return persistenceManager;
     }
 }

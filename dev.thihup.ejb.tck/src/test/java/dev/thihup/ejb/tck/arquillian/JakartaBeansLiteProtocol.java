@@ -168,6 +168,9 @@ public class JakartaBeansLiteProtocol implements Protocol<JakartaBeansLiteProtoc
                                                             X testInstance) {
         @SuppressWarnings("unchecked")
         Class<X> testClass = (Class<X>) testInstance.getClass();
+        if (deployment.persistenceManager() != null) {
+            deployment.persistenceManager().bindDataSourcesFromClass(testClass);
+        }
         try {
             EjbInjectionTarget.bindClassLevelAnnotations(
                     testClass,
@@ -191,6 +194,9 @@ public class JakartaBeansLiteProtocol implements Protocol<JakartaBeansLiteProtoc
         );
         CreationalContext<X> creationalContext = beanManager.createCreationalContext(null);
         ejbTarget.inject(testInstance, creationalContext);
+        if (deployment.persistenceManager() != null) {
+            deployment.persistenceManager().injectPersistence(testInstance);
+        }
         try {
             ejbTarget.postConstruct(testInstance);
         } catch (RuntimeException ex) {
