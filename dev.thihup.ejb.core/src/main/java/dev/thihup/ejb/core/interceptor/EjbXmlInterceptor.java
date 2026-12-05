@@ -38,6 +38,10 @@ public class EjbXmlInterceptor {
 
     @AroundInvoke
     public Object aroundInvoke(InvocationContext ctx) throws Exception {
+        if (dev.thihup.ejb.core.context.EjbInvocationContext.isDispatchingTimeout(ctx.getTarget(), ctx.getMethod())
+                || dev.thihup.ejb.core.context.EjbInvocationContext.isDirectSelfCall(ctx.getTarget())) {
+            return ctx.proceed();
+        }
         Class<?> targetClass = resolveBeanClass(ctx.getTarget().getClass());
         EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
         if (descriptor == null || descriptor.isTimeoutMethod(ctx.getMethod())) {

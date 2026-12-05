@@ -40,6 +40,10 @@ public class EjbConcurrencyInterceptor {
 
     @AroundInvoke
     public Object aroundInvoke(InvocationContext ctx) throws Exception {
+        if (EjbInvocationContext.isDispatchingTimeout(ctx.getTarget(), ctx.getMethod())
+                || EjbInvocationContext.isDirectSelfCall(ctx.getTarget())) {
+            return ctx.proceed();
+        }
         Class<?> targetClass = resolveBeanClass(ctx.getTarget().getClass());
         EjbBeanDescriptor invokedDesc = EjbInvocationContext.currentInvokedDescriptor();
         EjbBeanDescriptor descriptor = (invokedDesc != null && invokedDesc.beanClass().equals(targetClass))

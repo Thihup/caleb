@@ -51,6 +51,10 @@ public class EjbAsyncInterceptor {
 
     @AroundInvoke
     public Object aroundInvoke(InvocationContext ctx) throws Exception {
+        if (EjbInvocationContext.isDispatchingTimeout(ctx.getTarget(), ctx.getMethod())
+                || EjbInvocationContext.isDirectSelfCall(ctx.getTarget())) {
+            return ctx.proceed();
+        }
         Class<?> targetClass = resolveBeanClass(ctx.getTarget().getClass());
         EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
         Method method = ctx.getMethod();

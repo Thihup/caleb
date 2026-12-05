@@ -10,7 +10,10 @@ import jakarta.transaction.TransactionManager;
 import jakarta.transaction.TransactionSynchronizationRegistry;
 import jakarta.transaction.UserTransaction;
 
+import javax.transaction.xa.XAException;
 import javax.transaction.xa.XAResource;
+import javax.transaction.xa.Xid;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -53,10 +56,36 @@ public class LocalTransactionProvider implements TransactionProvider {
         return syncRegistry;
     }
 
+    private static final class LocalXid implements Xid {
+        private final byte[] globalTxId;
+        private final byte[] branchQualifier = new byte[]{1};
+
+        private LocalXid(String key) {
+            this.globalTxId = key.getBytes(StandardCharsets.UTF_8);
+        }
+
+        @Override
+        public int getFormatId() {
+            return 1;
+        }
+
+        @Override
+        public byte[] getGlobalTransactionId() {
+            return globalTxId.clone();
+        }
+
+        @Override
+        public byte[] getBranchQualifier() {
+            return branchQualifier.clone();
+        }
+    }
+
     private static final class LocalTransaction implements Transaction {
         private final String key = UUID.randomUUID().toString();
+        private final Xid xid = new LocalXid(key);
         private final List<Synchronization> syncs = new ArrayList<>();
         private final List<Synchronization> interposedSyncs = new ArrayList<>();
+        private final List<XAResource> xaResources = new ArrayList<>();
         private final Map<Object, Object> resources = new HashMap<>();
         private int status = Status.STATUS_ACTIVE;
 
@@ -70,11 +99,11 @@ public class LocalTransactionProvider implements TransactionProvider {
                 throw new IllegalStateException("Transaction is not active: status=" + status);
             }
             try {
-                for (Synchronization sync : syncs) {
-                    sync.beforeCompletion();
+                for (int i = 0; i < syncs.size(); i++) {
+                    syncs.get(i).beforeCompletion();
                 }
-                for (Synchronization sync : interposedSyncs) {
-                    sync.beforeCompletion();
+                for (int i = 0; i < interposedSyncs.size(); i++) {
+                    interposedSyncs.get(i).beforeCompletion();
                 }
             } catch (RuntimeException ex) {
                 setRollbackOnly();
@@ -85,6 +114,23 @@ public class LocalTransactionProvider implements TransactionProvider {
                 rollback();
                 throw new RollbackException("Transaction was marked for rollback during beforeCompletion");
             }
+            List<XAResource> enlisted = List.copyOf(xaResources);
+            for (int i = 0; i < enlisted.size(); i++) {
+                XAResource xaRes = enlisted.get(i);
+                try {
+                    xaRes.end(xid, XAResource.TMSUCCESS);
+                    xaRes.commit(xid, true);
+                } catch (XAException ex) {
+                    for (int j = i + 1; j < enlisted.size(); j++) {
+                        rollbackResourceQuietly(enlisted.get(j));
+                    }
+                    status = Status.STATUS_ROLLEDBACK;
+                    notifyAfterCompletion(Status.STATUS_ROLLEDBACK);
+                    RollbackException rb = new RollbackException("XA resource commit failed: " + ex.getMessage());
+                    rb.initCause(ex);
+                    throw rb;
+                }
+            }
             status = Status.STATUS_COMMITTED;
             notifyAfterCompletion(Status.STATUS_COMMITTED);
         }
@@ -94,15 +140,31 @@ public class LocalTransactionProvider implements TransactionProvider {
             if (status != Status.STATUS_ACTIVE && status != Status.STATUS_MARKED_ROLLBACK) {
                 throw new IllegalStateException("Cannot rollback transaction in status: " + status);
             }
+            for (XAResource xaRes : List.copyOf(xaResources)) {
+                rollbackResourceQuietly(xaRes);
+            }
             status = Status.STATUS_ROLLEDBACK;
             notifyAfterCompletion(Status.STATUS_ROLLEDBACK);
         }
 
+        private void rollbackResourceQuietly(XAResource xaRes) {
+            try {
+                xaRes.end(xid, XAResource.TMFAIL);
+            } catch (XAException ignored) {
+                // Best-effort XA end before rollback
+            }
+            try {
+                xaRes.rollback(xid);
+            } catch (XAException ignored) {
+                // Best-effort XA rollback
+            }
+        }
+
         private void notifyAfterCompletion(int finalStatus) {
-            for (Synchronization sync : interposedSyncs) {
+            for (Synchronization sync : List.copyOf(interposedSyncs)) {
                 sync.afterCompletion(finalStatus);
             }
-            for (Synchronization sync : syncs) {
+            for (Synchronization sync : List.copyOf(syncs)) {
                 sync.afterCompletion(finalStatus);
             }
         }
@@ -120,12 +182,36 @@ public class LocalTransactionProvider implements TransactionProvider {
         }
 
         @Override
-        public boolean enlistResource(XAResource xaRes) {
+        public boolean enlistResource(XAResource xaRes) throws RollbackException, SystemException {
+            if (xaRes == null) {
+                return false;
+            }
+            if (status == Status.STATUS_MARKED_ROLLBACK) {
+                throw new RollbackException("Transaction is marked for rollback");
+            }
+            if (!xaResources.contains(xaRes)) {
+                try {
+                    xaRes.start(xid, XAResource.TMNOFLAGS);
+                } catch (XAException ex) {
+                    SystemException sysEx = new SystemException("Failed to start XAResource: " + ex.getMessage());
+                    sysEx.initCause(ex);
+                    throw sysEx;
+                }
+                xaResources.add(xaRes);
+            }
             return true;
         }
 
         @Override
         public boolean delistResource(XAResource xaRes, int flag) {
+            if (xaRes == null) {
+                return false;
+            }
+            try {
+                xaRes.end(xid, flag);
+            } catch (XAException ignored) {
+                return false;
+            }
             return true;
         }
 

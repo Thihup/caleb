@@ -52,6 +52,10 @@ public class EjbStatefulInterceptor {
 
     @AroundInvoke
     public Object aroundInvoke(InvocationContext ctx) throws Exception {
+        if (dev.thihup.ejb.core.context.EjbInvocationContext.isDispatchingTimeout(ctx.getTarget(), ctx.getMethod())
+                || dev.thihup.ejb.core.context.EjbInvocationContext.isDirectSelfCall(ctx.getTarget())) {
+            return ctx.proceed();
+        }
         Object target = ctx.getTarget();
         Class<?> targetClass = resolveBeanClass(target.getClass());
         EjbBeanDescriptor invokedDesc = dev.thihup.ejb.core.context.EjbInvocationContext.currentInvokedDescriptor();
@@ -175,9 +179,7 @@ public class EjbStatefulInterceptor {
         }
 
         state.setActiveTransactionKey(txKey);
-        invokeAfterBegin(target, stateful);
-
-        syncRegistry.registerInterposedSynchronization(new Synchronization() {
+        Synchronization sessionSync = new Synchronization() {
             @Override
             public void beforeCompletion() {
                 try {
@@ -196,7 +198,22 @@ public class EjbStatefulInterceptor {
                     state.setActiveTransactionKey(null);
                 }
             }
-        });
+        };
+        boolean registeredRegular = false;
+        try {
+            var tm = transactionProvider.getTransactionManager();
+            var tx = tm != null ? tm.getTransaction() : null;
+            if (tx != null) {
+                tx.registerSynchronization(sessionSync);
+                registeredRegular = true;
+            }
+        } catch (Exception ignored) {
+            // Fall back to interposed synchronization
+        }
+        if (!registeredRegular) {
+            syncRegistry.registerInterposedSynchronization(sessionSync);
+        }
+        invokeAfterBegin(target, stateful);
     }
 
     private void invokeAfterBegin(Object target, EjbBeanDescriptor.StatefulMetadata stateful) {

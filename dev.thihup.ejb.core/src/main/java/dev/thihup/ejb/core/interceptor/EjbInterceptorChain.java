@@ -247,37 +247,27 @@ public final class EjbInterceptorChain {
             EjbJarDescriptor xmlDescriptor,
             BeanManager beanManager,
             TerminalAction terminalAction) throws Exception {
+        return invokeTimeoutWithAroundTimeout(
+                descriptor, beanInstance, callbackMethod, timer, xmlDescriptor, beanManager, new HashMap<>(), terminalAction);
+    }
+
+    public static Object invokeTimeoutWithAroundTimeout(
+            EjbBeanDescriptor descriptor,
+            Object beanInstance,
+            Method callbackMethod,
+            Timer timer,
+            EjbJarDescriptor xmlDescriptor,
+            BeanManager beanManager,
+            Map<String, Object> contextData,
+            TerminalAction terminalAction) throws Exception {
         Class<?> beanClass = descriptor.beanClass();
         EjbJarDescriptor effectiveXml = xmlDescriptor != null ? xmlDescriptor : EjbJarDescriptor.EMPTY;
 
-        boolean excludeDefault = isExcludeDefault(beanClass, descriptor.ejbName(), callbackMethod, effectiveXml);
-        boolean excludeClass = isExcludeClass(beanClass, descriptor.ejbName(), callbackMethod, effectiveXml);
-
-        Set<Class<?>> interceptorClasses = new LinkedHashSet<>();
-        if (!excludeDefault) {
-            addXmlClassesForScope(effectiveXml.interceptorBindings(), "*", null, null, interceptorClasses);
-        }
-        if (!excludeClass) {
-            Interceptors classAnn = beanClass.getAnnotation(Interceptors.class);
-            if (classAnn != null) {
-                for (Class<?> interceptorClass : classAnn.value()) {
-                    interceptorClasses.add(interceptorClass);
-                }
-            }
-            addXmlClassesForScope(effectiveXml.interceptorBindings(), descriptor.ejbName(), null, null, interceptorClasses);
-        }
-        if (callbackMethod != null) {
-            Interceptors methodAnn = callbackMethod.getAnnotation(Interceptors.class);
-            if (methodAnn != null) {
-                for (Class<?> interceptorClass : methodAnn.value()) {
-                    interceptorClasses.add(interceptorClass);
-                }
-            }
-            addXmlClassesForScope(effectiveXml.interceptorBindings(), descriptor.ejbName(), callbackMethod, callbackMethod, interceptorClasses);
-        }
+        List<Class<?>> interceptorClasses = resolveAllInterceptorClasses(
+                beanClass, descriptor.ejbName(), callbackMethod, effectiveXml);
 
         List<InterceptorStep> steps = new ArrayList<>(
-                collectMethodSteps(List.copyOf(interceptorClasses), beanInstance, AroundTimeout.class, effectiveXml, beanManager));
+                collectMethodSteps(interceptorClasses, beanInstance, AroundTimeout.class, effectiveXml, beanManager));
 
         for (Method beanAroundTimeout : findAnnotatedMethodsInHierarchy(beanClass, AroundTimeout.class)) {
             steps.add(new InterceptorStep(beanInstance, beanAroundTimeout));
@@ -287,7 +277,7 @@ public final class EjbInterceptorChain {
                 ? new Object[]{timer}
                 : new Object[0];
         ChainedInvocationContext ctx = new ChainedInvocationContext(
-                beanInstance, callbackMethod, timer, params, steps, ic -> {
+                beanInstance, callbackMethod, timer, params, contextData != null ? contextData : new HashMap<>(), steps, ic -> {
             EjbInvocationContext.setPendingContextData(ic.getContextData());
             try {
                 return terminalAction.invoke(ic);
@@ -320,6 +310,15 @@ public final class EjbInterceptorChain {
                 Set<Class<?>> ordered = new LinkedHashSet<>();
                 for (String cls : binding.interceptorClasses()) {
                     ordered.add(loadClass(cls));
+                }
+                if (method != null) {
+                    Interceptors methodAnn = method.getAnnotation(Interceptors.class);
+                    if (methodAnn != null) {
+                        for (Class<?> cls : methodAnn.value()) {
+                            ordered.add(cls);
+                        }
+                    }
+                    addXmlClassesForScope(xmlDescriptor.interceptorBindings(), ejbName, method, method, ordered);
                 }
                 return List.copyOf(ordered);
             }
@@ -751,6 +750,12 @@ public final class EjbInterceptorChain {
             if (index < steps.size()) {
                 InterceptorStep step = steps.get(index++);
                 step.method().setAccessible(true);
+                boolean beanTimeoutInterceptor = timer != null && step.target() == target;
+                EjbInvocationContext.TimeoutDispatch previousDispatch = beanTimeoutInterceptor
+                        ? EjbInvocationContext.getTimeoutDispatch() : null;
+                if (beanTimeoutInterceptor) {
+                    EjbInvocationContext.setTimeoutDispatch(step.target(), step.method());
+                }
                 try {
                     return step.method().invoke(step.target(), this);
                 } catch (InvocationTargetException ex) {
@@ -764,6 +769,10 @@ public final class EjbInterceptorChain {
                     throw new EJBException(
                             cause != null ? cause.getMessage() : ex.getMessage(),
                             cause != null ? new RuntimeException(cause) : ex);
+                } finally {
+                    if (beanTimeoutInterceptor) {
+                        EjbInvocationContext.restoreTimeoutDispatch(previousDispatch);
+                    }
                 }
             }
             return terminalAction.invoke(this);

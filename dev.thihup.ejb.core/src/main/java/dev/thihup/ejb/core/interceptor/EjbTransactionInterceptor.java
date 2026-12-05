@@ -54,6 +54,10 @@ public class EjbTransactionInterceptor {
 
     @AroundInvoke
     public Object aroundInvoke(InvocationContext ctx) throws Exception {
+        if (dev.thihup.ejb.core.context.EjbInvocationContext.isDispatchingTimeout(ctx.getTarget(), ctx.getMethod())
+                || dev.thihup.ejb.core.context.EjbInvocationContext.isDirectSelfCall(ctx.getTarget())) {
+            return ctx.proceed();
+        }
         Object target = ctx.getTarget();
         Class<?> targetClass = resolveBeanClass(target.getClass());
         EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
