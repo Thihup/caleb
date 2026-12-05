@@ -8,6 +8,7 @@ import jakarta.ejb.ScheduleExpression;
 import jakarta.ejb.Timer;
 import jakarta.ejb.TimerHandle;
 
+import java.io.Serial;
 import java.io.Serializable;
 import java.lang.reflect.Method;
 import java.time.Instant;
@@ -28,6 +29,7 @@ public final class EjbTimer implements Timer {
     private final EjbBeanDescriptor descriptor;
     private final Method callbackMethod;
     private final Serializable info;
+    private final boolean persistent;
     private final long intervalMillis;
     private final ScheduleExpression scheduleExpression;
     private final ScheduleExpressionEvaluator.CompiledSchedule compiledSchedule;
@@ -44,6 +46,7 @@ public final class EjbTimer implements Timer {
                     EjbBeanDescriptor descriptor,
                     Method callbackMethod,
                     Serializable info,
+                    boolean persistent,
                     Instant initialTimeout,
                     long intervalMillis,
                     ScheduleExpression scheduleExpression,
@@ -53,9 +56,10 @@ public final class EjbTimer implements Timer {
         this.descriptor = Objects.requireNonNull(descriptor, "EjbBeanDescriptor must not be null");
         this.callbackMethod = Objects.requireNonNull(callbackMethod, "Callback method must not be null");
         this.info = info;
+        this.persistent = persistent;
         this.nextTimeout = new AtomicReference<>(initialTimeout);
         this.intervalMillis = intervalMillis;
-        this.scheduleExpression = scheduleExpression;
+        this.scheduleExpression = copyScheduleExpression(scheduleExpression);
         this.compiledSchedule = compiledSchedule;
         this.createdTxKey = new AtomicReference<>(createdTxKey);
     }
@@ -118,13 +122,35 @@ public final class EjbTimer implements Timer {
         if (scheduleExpression == null) {
             throw new IllegalStateException("Timer " + id + " is not a calendar-based timer");
         }
-        return scheduleExpression;
+        return copyScheduleExpression(scheduleExpression);
+    }
+
+    private static ScheduleExpression copyScheduleExpression(ScheduleExpression src) {
+        if (src == null) {
+            return null;
+        }
+        ScheduleExpression copy = new ScheduleExpression()
+                .second(src.getSecond())
+                .minute(src.getMinute())
+                .hour(src.getHour())
+                .dayOfMonth(src.getDayOfMonth())
+                .month(src.getMonth())
+                .dayOfWeek(src.getDayOfWeek())
+                .year(src.getYear())
+                .timezone(src.getTimezone());
+        if (src.getStart() != null) {
+            copy.start(new Date(src.getStart().getTime()));
+        }
+        if (src.getEnd() != null) {
+            copy.end(new Date(src.getEnd().getTime()));
+        }
+        return copy;
     }
 
     @Override
     public boolean isPersistent() throws IllegalStateException, NoSuchObjectLocalException, EJBException {
         ensureActiveForCurrentTx();
-        return false;
+        return persistent;
     }
 
     @Override
@@ -142,7 +168,32 @@ public final class EjbTimer implements Timer {
     @Override
     public TimerHandle getHandle() throws IllegalStateException, NoSuchObjectLocalException, EJBException {
         ensureActiveForCurrentTx();
-        throw new IllegalStateException("TimerHandle is not supported for non-persistent timers (EJB Lite)");
+        if (!persistent) {
+            throw new IllegalStateException("TimerHandle is not supported for non-persistent timers (EJB Lite)");
+        }
+        return new EjbTimerHandle(id);
+    }
+
+    private static final class EjbTimerHandle implements TimerHandle {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private final String timerId;
+
+        private EjbTimerHandle(String timerId) {
+            this.timerId = timerId;
+        }
+
+        @Override
+        public Timer getTimer() throws IllegalStateException, NoSuchObjectLocalException, EJBException {
+            EjbTimer timer = TimerManager.findById(timerId);
+            if (timer == null) {
+                throw new NoSuchObjectLocalException("Timer " + timerId + " is no longer active");
+            }
+            timer.ensureActiveForCurrentTx();
+            return timer;
+        }
     }
 
     void ensureActiveForCurrentTx() {

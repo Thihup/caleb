@@ -1,6 +1,7 @@
 package dev.thihup.ejb.core.timer;
 
 import dev.thihup.ejb.core.cdi.EjbRegistry;
+import dev.thihup.ejb.core.context.EjbInvocationContext;
 import dev.thihup.ejb.core.descriptor.EjbJarDescriptor;
 import dev.thihup.ejb.core.interceptor.EjbInterceptorChain;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
@@ -11,29 +12,40 @@ import jakarta.enterprise.context.control.RequestContextController;
 import jakarta.enterprise.context.spi.CreationalContext;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
+import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.EJBException;
+import jakarta.ejb.LockType;
 import jakarta.ejb.Schedule;
 import jakarta.ejb.ScheduleExpression;
 import jakarta.ejb.Timer;
 import jakarta.ejb.TimerConfig;
+import jakarta.ejb.TransactionAttributeType;
+import jakarta.ejb.TransactionManagementType;
 import jakarta.transaction.Status;
 import jakarta.transaction.Synchronization;
+import jakarta.transaction.SystemException;
+import jakarta.transaction.TransactionManager;
 import jakarta.transaction.TransactionSynchronizationRegistry;
 
+import javax.xml.datatype.DatatypeFactory;
 import java.io.Serializable;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Date;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Coordinates lifecycle, transaction synchronization, scheduling, and invocation of EJB timers.
@@ -41,6 +53,7 @@ import java.util.concurrent.TimeUnit;
 public class TimerManager {
 
     private static final System.Logger LOGGER = System.getLogger(TimerManager.class.getName());
+    private static final ConcurrentHashMap<String, EjbTimer> GLOBAL_TIMERS = new ConcurrentHashMap<>();
 
     private final TimerStoreProvider timerStoreProvider;
     private final TransactionProvider transactionProvider;
@@ -76,6 +89,7 @@ public class TimerManager {
                 descriptor,
                 requireTimeoutMethod(descriptor),
                 validateNonPersistentConfig(config),
+                isPersistentConfig(config),
                 Instant.now().plusMillis(durationMs),
                 0L,
                 null,
@@ -91,6 +105,7 @@ public class TimerManager {
                 descriptor,
                 requireTimeoutMethod(descriptor),
                 validateNonPersistentConfig(config),
+                isPersistentConfig(config),
                 expiration,
                 0L,
                 null,
@@ -112,6 +127,7 @@ public class TimerManager {
                 descriptor,
                 requireTimeoutMethod(descriptor),
                 validateNonPersistentConfig(config),
+                isPersistentConfig(config),
                 Instant.now().plusMillis(initialDurationMs),
                 intervalDurationMs,
                 null,
@@ -133,6 +149,7 @@ public class TimerManager {
                 descriptor,
                 requireTimeoutMethod(descriptor),
                 validateNonPersistentConfig(config),
+                isPersistentConfig(config),
                 initialExpiration,
                 intervalDurationMs,
                 null,
@@ -160,6 +177,7 @@ public class TimerManager {
                 descriptor,
                 callbackMethod,
                 info,
+                isPersistentConfig(config),
                 initialTimeout,
                 0L,
                 schedule,
@@ -175,14 +193,26 @@ public class TimerManager {
             }
             for (EjbBeanDescriptor.ScheduledMethod scheduled : timerMetadata.scheduledMethods()) {
                 Schedule ann = scheduled.schedule();
-                if (ann.persistent() && !timerStoreProvider.supportsPersistentTimers()) {
-                    throw new EJBException("Persistent @Schedule timer on "
-                            + descriptor.beanClass().getName() + "." + scheduled.method().getName()
-                            + " is not supported in Jakarta Enterprise Beans Lite; set persistent = false");
+                if (ann != null) {
+                    if (ann.persistent() && !timerStoreProvider.supportsPersistentTimers()) {
+                        throw new EJBException("Persistent @Schedule timer on "
+                                + descriptor.beanClass().getName() + "." + scheduled.method().getName()
+                                + " is not supported in Jakarta Enterprise Beans Lite; set persistent = false");
+                    }
+                    ScheduleExpression expr = toScheduleExpression(ann);
+                    TimerConfig config = new TimerConfig(ann.info().isEmpty() ? null : ann.info(), ann.persistent());
+                    createCalendarTimer(descriptor, scheduled.method(), expr, config);
+                } else if (scheduled.xmlTimer() != null) {
+                    EjbJarDescriptor.TimerXml xml = scheduled.xmlTimer();
+                    if (xml.persistent() && !timerStoreProvider.supportsPersistentTimers()) {
+                        throw new EJBException("Persistent XML <timer> on "
+                                + descriptor.beanClass().getName() + "." + scheduled.method().getName()
+                                + " is not supported in Jakarta Enterprise Beans Lite; set <persistent>false</persistent>");
+                    }
+                    ScheduleExpression expr = toScheduleExpression(xml);
+                    TimerConfig config = new TimerConfig(xml.info(), xml.persistent());
+                    createCalendarTimer(descriptor, scheduled.method(), expr, config);
                 }
-                ScheduleExpression expr = toScheduleExpression(ann);
-                TimerConfig config = new TimerConfig(ann.info().isEmpty() ? null : ann.info(), ann.persistent());
-                createCalendarTimer(descriptor, scheduled.method(), expr, config);
             }
         }
     }
@@ -210,9 +240,24 @@ public class TimerManager {
         return List.copyOf(result);
     }
 
+    static EjbTimer findById(String id) {
+        return id != null ? GLOBAL_TIMERS.get(id) : null;
+    }
+
+    private void registerTimer(EjbTimer timer) {
+        timers.put(timer.getId(), timer);
+        GLOBAL_TIMERS.put(timer.getId(), timer);
+    }
+
+    private void unregisterTimer(EjbTimer timer) {
+        timers.remove(timer.getId(), timer);
+        GLOBAL_TIMERS.remove(timer.getId(), timer);
+    }
+
     public void cancelAll() {
         for (EjbTimer timer : timers.values()) {
             timer.finalizeCancel();
+            GLOBAL_TIMERS.remove(timer.getId(), timer);
         }
         timers.clear();
     }
@@ -232,7 +277,7 @@ public class TimerManager {
                 public void afterCompletion(int status) {
                     if (status == Status.STATUS_COMMITTED) {
                         timer.finalizeCancel();
-                        timers.remove(timer.getId(), timer);
+                        unregisterTimer(timer);
                     } else {
                         timer.abortPendingCancel(txKey);
                     }
@@ -241,7 +286,7 @@ public class TimerManager {
             return;
         }
         timer.finalizeCancel();
-        timers.remove(timer.getId(), timer);
+        unregisterTimer(timer);
     }
 
     Object currentTransactionKey() {
@@ -255,6 +300,7 @@ public class TimerManager {
     private EjbTimer createTimer(EjbBeanDescriptor descriptor,
                                  Method callbackMethod,
                                  Serializable info,
+                                 boolean persistent,
                                  Instant initialTimeout,
                                  long intervalMillis,
                                  ScheduleExpression scheduleExpression,
@@ -272,13 +318,14 @@ public class TimerManager {
                 descriptor,
                 callbackMethod,
                 info,
+                persistent,
                 initialTimeout,
                 intervalMillis,
                 scheduleExpression,
                 compiledSchedule,
                 txKey
         );
-        timers.put(timer.getId(), timer);
+        registerTimer(timer);
 
         if (inTx) {
             tsr.registerInterposedSynchronization(new Synchronization() {
@@ -294,7 +341,7 @@ public class TimerManager {
                         scheduleOrExpire(timer);
                     } else {
                         timer.finalizeCancel();
-                        timers.remove(timer.getId(), timer);
+                        unregisterTimer(timer);
                     }
                 }
             });
@@ -307,13 +354,13 @@ public class TimerManager {
 
     private void scheduleOrExpire(EjbTimer timer) {
         if (!timer.isActiveUnconditionally()) {
-            timers.remove(timer.getId(), timer);
+            unregisterTimer(timer);
             return;
         }
         Instant next = timer.currentNextTimeout();
         if (next == null) {
             timer.markExpired();
-            timers.remove(timer.getId(), timer);
+            unregisterTimer(timer);
             return;
         }
         long delayMs = Math.max(0L, next.toEpochMilli() - System.currentTimeMillis());
@@ -324,54 +371,61 @@ public class TimerManager {
 
     private void onFire(EjbTimer timer) {
         if (!timer.isActiveUnconditionally()) {
-            timers.remove(timer.getId(), timer);
+            unregisterTimer(timer);
             return;
         }
 
-        try {
-            invokeCallback(timer);
-        } catch (Throwable t) {
-            LOGGER.log(System.Logger.Level.ERROR,
-                    "Unhandled exception during timeout callback for bean " + timer.getDescriptor().ejbName(), t);
+        Instant firedAt = timer.currentNextTimeout();
+        Instant upcomingNext = computeNextTimeoutAfterFire(timer, firedAt);
+        timer.setNextTimeout(upcomingNext);
+
+        int maxAttempts = 2;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+            if (!timer.isActiveUnconditionally()) {
+                break;
+            }
+            boolean shouldRetry = invokeCallbackAttempt(timer);
+            if (!shouldRetry) {
+                break;
+            }
         }
 
         if (!timer.isActiveUnconditionally()) {
-            timers.remove(timer.getId(), timer);
+            unregisterTimer(timer);
             return;
         }
 
+        if (timer.currentNextTimeout() != null) {
+            scheduleOrExpire(timer);
+        } else {
+            timer.markExpired();
+            unregisterTimer(timer);
+        }
+    }
+
+    private Instant computeNextTimeoutAfterFire(EjbTimer timer, Instant firedAt) {
         if (timer.isIntervalTimer()) {
-            Instant previous = timer.currentNextTimeout();
-            Instant base = previous != null ? previous : Instant.now();
+            Instant base = firedAt != null ? firedAt : Instant.now();
             Instant next = base.plusMillis(timer.getIntervalMillis());
             Instant now = Instant.now();
             if (next.isBefore(now)) {
                 long missedIntervals = ((now.toEpochMilli() - base.toEpochMilli()) / timer.getIntervalMillis()) + 1L;
                 next = base.plusMillis(missedIntervals * timer.getIntervalMillis());
             }
-            timer.setNextTimeout(next);
-            scheduleOrExpire(timer);
-        } else if (timer.isCalendarTimer()) {
-            Instant previous = timer.currentNextTimeout();
-            Instant after = previous != null && previous.isAfter(Instant.now()) ? previous : Instant.now();
-            Optional<Instant> next = timer.getCompiledSchedule().nextTimeout(after);
-            if (next.isPresent()) {
-                timer.setNextTimeout(next.get());
-                scheduleOrExpire(timer);
-            } else {
-                timer.markExpired();
-                timers.remove(timer.getId(), timer);
-            }
-        } else {
-            timer.markExpired();
-            timers.remove(timer.getId(), timer);
+            return next;
         }
+        if (timer.isCalendarTimer()) {
+            Instant now = Instant.now();
+            Instant after = (firedAt != null && firedAt.isAfter(now)) ? firedAt : now;
+            return timer.getCompiledSchedule().nextTimeout(after).orElse(null);
+        }
+        return null;
     }
 
-    private void invokeCallback(EjbTimer timer) throws Throwable {
+    private boolean invokeCallbackAttempt(EjbTimer timer) {
         EjbBeanDescriptor descriptor = timer.getDescriptor();
         if (registry.findByClass(descriptor.beanClass()).isEmpty()) {
-            return;
+            return false;
         }
 
         Set<Bean<?>> rccBeans = beanManager.getBeans(RequestContextController.class);
@@ -383,15 +437,42 @@ public class TimerManager {
         boolean activated = requestContext.activate();
         Bean<?> bean = null;
         CreationalContext<?> beanCtx = null;
+        Lock acquiredSingletonLock = null;
+        TransactionManager tm = transactionProvider.getTransactionManager();
+        boolean isBmt = descriptor.transactionManagement() == TransactionManagementType.BEAN;
+        boolean startedCmtTx = false;
+        boolean pushedFrame = false;
         try {
             bean = beanManager.resolve(beanManager.getBeans(
                     descriptor.beanClass(), dev.thihup.ejb.core.cdi.EjbName.Literal.of(descriptor.ejbName())));
             beanCtx = beanManager.createCreationalContext(bean);
             Method method = timer.getCallbackMethod();
-            Object instance = (java.lang.reflect.Modifier.isPrivate(method.getModifiers())
-                    && beanManager.isNormalScope(bean.getScope()))
+            Object instance = beanManager.isNormalScope(bean.getScope())
                     ? getContextualInstance(bean, beanCtx)
                     : beanManager.getReference(bean, descriptor.beanClass(), beanCtx);
+
+            acquiredSingletonLock = acquireSingletonLockIfNeeded(descriptor, method);
+
+            if (!isBmt && tm != null) {
+                TransactionAttributeType attr = descriptor.resolveTransactionAttribute(method, true);
+                if (attr == TransactionAttributeType.REQUIRED || attr == TransactionAttributeType.REQUIRES_NEW) {
+                    tm.begin();
+                    startedCmtTx = true;
+                }
+            }
+
+            Map<String, Object> contextData = new HashMap<>();
+            EjbInvocationContext.push(new EjbInvocationContext.Frame(
+                    descriptor,
+                    instance,
+                    descriptor.beanClass(),
+                    false,
+                    null,
+                    contextData,
+                    method,
+                    true
+            ));
+            pushedFrame = true;
 
             method.setAccessible(true);
             EjbInterceptorChain.invokeTimeoutWithAroundTimeout(
@@ -401,16 +482,59 @@ public class TimerManager {
                     timer,
                     xmlDescriptor,
                     beanManager,
+                    contextData,
                     ic -> {
-                        if (method.getParameterCount() == 1) {
-                            return method.invoke(instance, ic.getParameters()[0]);
+                        EjbInvocationContext.setTimeoutDispatch(instance, method);
+                        try {
+                            if (method.getParameterCount() == 1) {
+                                return method.invoke(instance, ic.getParameters()[0]);
+                            }
+                            return method.invoke(instance);
+                        } finally {
+                            EjbInvocationContext.clearTimeoutDispatch();
                         }
-                        return method.invoke(instance);
                     }
             );
-        } catch (InvocationTargetException ex) {
-            throw ex.getCause() != null ? ex.getCause() : ex;
+
+            if (startedCmtTx) {
+                int status = tm.getStatus();
+                if (status == Status.STATUS_MARKED_ROLLBACK) {
+                    tm.rollback();
+                    return true;
+                }
+                if (status == Status.STATUS_ACTIVE) {
+                    tm.commit();
+                }
+                return false;
+            }
+            if (isBmt && tm != null && hasActiveTx(tm)) {
+                safeRollback(tm);
+                return true;
+            }
+            return false;
+        } catch (Throwable raw) {
+            Throwable cause = (raw instanceof InvocationTargetException ite && ite.getCause() != null)
+                    ? ite.getCause() : raw;
+            LOGGER.log(System.Logger.Level.WARNING,
+                    "Exception during timeout callback for bean " + descriptor.ejbName(), cause);
+            if (startedCmtTx) {
+                safeRollback(tm);
+                return false;
+            }
+            if (isBmt) {
+                if (tm != null) {
+                    safeRollback(tm);
+                }
+                return false;
+            }
+            return false;
         } finally {
+            if (pushedFrame) {
+                EjbInvocationContext.pop();
+            }
+            if (acquiredSingletonLock != null) {
+                acquiredSingletonLock.unlock();
+            }
             if (beanCtx != null && bean != null && !beanManager.isNormalScope(bean.getScope())) {
                 beanCtx.release();
             }
@@ -422,6 +546,50 @@ public class TimerManager {
                 }
             }
             rccCtx.release();
+        }
+    }
+
+    private Lock acquireSingletonLockIfNeeded(EjbBeanDescriptor descriptor, Method method) throws InterruptedException {
+        if (descriptor.type() != SessionBeanType.SINGLETON
+                || descriptor.concurrencyManagement() != ConcurrencyManagementType.CONTAINER) {
+            return null;
+        }
+        ReentrantReadWriteLock rwLock = registry.getSingletonLock(descriptor.beanClass());
+        if (rwLock == null) {
+            return null;
+        }
+        LockType lockType = descriptor.resolveLockType(method);
+        Lock lock = lockType == LockType.READ ? rwLock.readLock() : rwLock.writeLock();
+        long timeoutNanos = descriptor.resolveAccessTimeoutNanos(method);
+        if (timeoutNanos < 0) {
+            lock.lock();
+            return lock;
+        }
+        if (timeoutNanos == 0) {
+            if (!lock.tryLock()) {
+                throw new jakarta.ejb.ConcurrentAccessTimeoutException(
+                        "Concurrent access denied for timeout callback on @Singleton " + descriptor.ejbName());
+            }
+            return lock;
+        }
+        if (!lock.tryLock(timeoutNanos, TimeUnit.NANOSECONDS)) {
+            throw new jakarta.ejb.ConcurrentAccessTimeoutException(
+                    "Timed out acquiring " + lockType + " lock for timeout callback on @Singleton " + descriptor.ejbName());
+        }
+        return lock;
+    }
+
+    private static boolean hasActiveTx(TransactionManager tm) throws SystemException {
+        return tm != null && tm.getStatus() != Status.STATUS_NO_TRANSACTION;
+    }
+
+    private static void safeRollback(TransactionManager tm) {
+        try {
+            if (hasActiveTx(tm)) {
+                tm.rollback();
+            }
+        } catch (SystemException ignored) {
+            // Suppress secondary rollback failure
         }
     }
 
@@ -439,8 +607,12 @@ public class TimerManager {
         return beanManager.getContext(bean.getScope()).get((Bean<T>) bean, (CreationalContext<T>) ctx);
     }
 
+    private static boolean isPersistentConfig(TimerConfig config) {
+        return config == null || config.isPersistent();
+    }
+
     private Serializable validateNonPersistentConfig(TimerConfig config) {
-        boolean persistent = config == null || config.isPersistent();
+        boolean persistent = isPersistentConfig(config);
         if (persistent && !timerStoreProvider.supportsPersistentTimers()) {
             throw new EJBException("Persistent timers are not supported in Jakarta Enterprise Beans Lite; "
                     + "set TimerConfig.setPersistent(false) or use new TimerConfig(info, false)");
@@ -466,5 +638,37 @@ public class TimerManager {
             expr.timezone(schedule.timezone());
         }
         return expr;
+    }
+
+    private static ScheduleExpression toScheduleExpression(EjbJarDescriptor.TimerXml xml) {
+        ScheduleExpression expr = new ScheduleExpression()
+                .second(xml.second())
+                .minute(xml.minute())
+                .hour(xml.hour())
+                .dayOfMonth(xml.dayOfMonth())
+                .month(xml.month())
+                .dayOfWeek(xml.dayOfWeek())
+                .year(xml.year());
+        if (xml.timezone() != null && !xml.timezone().isBlank()) {
+            expr.timezone(xml.timezone());
+        }
+        if (xml.start() != null && !xml.start().isBlank()) {
+            expr.start(parseXmlDateTime(xml.start()));
+        }
+        if (xml.end() != null && !xml.end().isBlank()) {
+            expr.end(parseXmlDateTime(xml.end()));
+        }
+        return expr;
+    }
+
+    private static Date parseXmlDateTime(String raw) {
+        try {
+            return DatatypeFactory.newInstance()
+                    .newXMLGregorianCalendar(raw.trim())
+                    .toGregorianCalendar()
+                    .getTime();
+        } catch (Exception ex) {
+            throw new EJBException("Invalid XML <timer> dateTime value: " + raw, ex);
+        }
     }
 }
