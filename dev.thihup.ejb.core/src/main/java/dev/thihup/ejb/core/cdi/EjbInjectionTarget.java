@@ -216,12 +216,27 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         if (descriptor.type() == SessionBeanType.SINGLETON && !descriptor.dependsOn().isEmpty()) {
             initializeSingletonDependencies(descriptor, new HashSet<>());
         }
+        boolean startedTx = beginLifecycleTxIfNeeded(descriptor, jakarta.annotation.PostConstruct.class);
         dev.thihup.ejb.core.context.EjbInvocationContext.push(new dev.thihup.ejb.core.context.EjbInvocationContext.Frame(
                 descriptor, instance, descriptor.beanClass(), false, null, new HashMap<>()));
         try {
             dev.thihup.ejb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
                     descriptor, instance, jakarta.annotation.PostConstruct.class,
                     registry.xmlDescriptor(), beanManager, () -> delegate.postConstruct(instance));
+            if (startedTx) {
+                completeLifecycleTx();
+            }
+        } catch (Throwable t) {
+            if (startedTx) {
+                rollbackLifecycleTxQuietly();
+            }
+            if (t instanceof RuntimeException re) {
+                throw re;
+            }
+            if (t instanceof Error err) {
+                throw err;
+            }
+            throw new EJBException("Lifecycle @PostConstruct failed for " + descriptor.ejbName(), new RuntimeException(t));
         } finally {
             dev.thihup.ejb.core.context.EjbInvocationContext.pop();
             resumeTx(suspended);
@@ -254,15 +269,121 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         if (descriptor.type() == SessionBeanType.SINGLETON && !descriptor.dependsOn().isEmpty()) {
             initializeSingletonDependencies(descriptor, new HashSet<>());
         }
+        boolean startedTx = beginLifecycleTxIfNeeded(descriptor, jakarta.annotation.PreDestroy.class);
         dev.thihup.ejb.core.context.EjbInvocationContext.push(new dev.thihup.ejb.core.context.EjbInvocationContext.Frame(
                 descriptor, instance, descriptor.beanClass(), false, null, new HashMap<>()));
         try {
             dev.thihup.ejb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
                     descriptor, instance, jakarta.annotation.PreDestroy.class,
                     registry.xmlDescriptor(), beanManager, () -> delegate.preDestroy(instance));
+            if (startedTx) {
+                completeLifecycleTx();
+            }
+        } catch (Throwable t) {
+            if (startedTx) {
+                rollbackLifecycleTxQuietly();
+            }
+            if (t instanceof RuntimeException re) {
+                throw re;
+            }
+            if (t instanceof Error err) {
+                throw err;
+            }
+            throw new EJBException("Lifecycle @PreDestroy failed for " + descriptor.ejbName(), new RuntimeException(t));
         } finally {
             dev.thihup.ejb.core.context.EjbInvocationContext.pop();
             resumeTx(suspended);
+        }
+    }
+
+    private boolean beginLifecycleTxIfNeeded(EjbBeanDescriptor descriptor,
+                                             Class<? extends java.lang.annotation.Annotation> lifecycleAnn) {
+        if (transactionProvider == null
+                || descriptor.transactionManagement() != jakarta.ejb.TransactionManagementType.CONTAINER) {
+            return false;
+        }
+        if (descriptor.type() != SessionBeanType.SINGLETON && descriptor.type() != SessionBeanType.STATEFUL) {
+            return false;
+        }
+        jakarta.ejb.TransactionAttributeType effectiveAttr = null;
+        for (Class<?> c = descriptor.beanClass(); c != null && c != Object.class; c = c.getSuperclass()) {
+            for (Method m : c.getDeclaredMethods()) {
+                if (m.isAnnotationPresent(lifecycleAnn)) {
+                    jakarta.ejb.TransactionAttribute ta = m.getAnnotation(jakarta.ejb.TransactionAttribute.class);
+                    if (ta != null) {
+                        effectiveAttr = ta.value();
+                        break;
+                    }
+                    if (descriptor.xmlTransactions() != null) {
+                        for (EjbJarDescriptor.ContainerTransactionXml xmlTx : descriptor.xmlTransactions()) {
+                            if (xmlTx.method().matches(m) && !"*".equals(xmlTx.method().methodName())) {
+                                effectiveAttr = xmlTx.attribute();
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            if (effectiveAttr != null) {
+                break;
+            }
+        }
+        boolean shouldStart;
+        if (effectiveAttr != null) {
+            shouldStart = effectiveAttr == jakarta.ejb.TransactionAttributeType.REQUIRED
+                    || effectiveAttr == jakarta.ejb.TransactionAttributeType.REQUIRES_NEW;
+        } else if (descriptor.type() == SessionBeanType.SINGLETON) {
+            shouldStart = descriptor.defaultTransactionAttribute() != jakarta.ejb.TransactionAttributeType.NOT_SUPPORTED;
+        } else {
+            shouldStart = false;
+        }
+        if (!shouldStart) {
+            return false;
+        }
+        try {
+            TransactionManager tm = transactionProvider.getTransactionManager();
+            if (tm != null && tm.getStatus() == Status.STATUS_NO_TRANSACTION) {
+                tm.begin();
+                return true;
+            }
+            return false;
+        } catch (Exception ex) {
+            throw new EJBException("Failed to begin lifecycle transaction for " + descriptor.ejbName(), ex);
+        }
+    }
+
+    private void completeLifecycleTx() {
+        if (transactionProvider == null) {
+            return;
+        }
+        try {
+            TransactionManager tm = transactionProvider.getTransactionManager();
+            if (tm == null) {
+                return;
+            }
+            int status = tm.getStatus();
+            if (status == Status.STATUS_MARKED_ROLLBACK) {
+                tm.rollback();
+            } else if (status == Status.STATUS_ACTIVE) {
+                tm.commit();
+            }
+        } catch (Exception ex) {
+            rollbackLifecycleTxQuietly();
+            throw new EJBException("Failed to complete lifecycle transaction", ex);
+        }
+    }
+
+    private void rollbackLifecycleTxQuietly() {
+        if (transactionProvider == null) {
+            return;
+        }
+        try {
+            TransactionManager tm = transactionProvider.getTransactionManager();
+            if (tm != null && tm.getStatus() != Status.STATUS_NO_TRANSACTION) {
+                tm.rollback();
+            }
+        } catch (Exception ignored) {
+            // Suppress secondary rollback failure
         }
     }
 

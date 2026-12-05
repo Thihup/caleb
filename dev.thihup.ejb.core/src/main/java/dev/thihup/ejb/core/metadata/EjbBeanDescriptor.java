@@ -109,8 +109,12 @@ public record EjbBeanDescriptor(
 
     public record ScheduledMethod(
             Method method,
-            Schedule schedule
+            Schedule schedule,
+            EjbJarDescriptor.TimerXml xmlTimer
     ) {
+        public ScheduledMethod(Method method, Schedule schedule) {
+            this(method, schedule, null);
+        }
     }
 
     public record TimerMetadata(
@@ -238,11 +242,24 @@ public record EjbBeanDescriptor(
     }
 
     public TransactionAttributeType resolveTransactionAttribute(Method method) {
+        return resolveTransactionAttribute(method, false);
+    }
+
+    public TransactionAttributeType resolveTransactionAttribute(Method method, boolean isTimeout) {
         if (xmlTransactions != null && !xmlTransactions.isEmpty()) {
             int bestScore = 0;
             TransactionAttributeType matched = null;
             for (EjbJarDescriptor.ContainerTransactionXml tx : xmlTransactions) {
+                if (tx.methodIntf() != null) {
+                    boolean timerIntf = "Timer".equalsIgnoreCase(tx.methodIntf());
+                    if (isTimeout != timerIntf) {
+                        continue;
+                    }
+                }
                 int score = tx.method().specificityScore(method);
+                if (score > 0 && tx.methodIntf() != null) {
+                    score += 1;
+                }
                 if (score >= bestScore && score > 0) {
                     bestScore = score;
                     matched = tx.attribute();

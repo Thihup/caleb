@@ -24,11 +24,13 @@ public record EjbJarDescriptor(
         List<EnvEntryXml> webEnvEntries,
         List<EjbLocalRefXml> webEjbLocalRefs,
         List<ResourceRefXml> webResourceRefs,
-        List<InterceptorDefXml> interceptors
+        List<InterceptorDefXml> interceptors,
+        List<DataSourceXml> webDataSources
 ) {
 
     public static final EjbJarDescriptor EMPTY = new EjbJarDescriptor(
-            List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()
+            List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
+            List.of(), List.of(), List.of(), List.of(), List.of()
     );
 
     public EjbJarDescriptor(
@@ -39,7 +41,7 @@ public record EjbJarDescriptor(
             List<ApplicationExceptionXml> applicationExceptions,
             List<InterceptorBindingXml> interceptorBindings) {
         this(sessionBeans, containerTransactions, methodPermissions, excludeList,
-                applicationExceptions, interceptorBindings, List.of(), List.of(), List.of(), List.of());
+                applicationExceptions, interceptorBindings, List.of(), List.of(), List.of(), List.of(), List.of());
     }
 
     public EjbJarDescriptor(
@@ -52,7 +54,7 @@ public record EjbJarDescriptor(
             List<EnvEntryXml> webEnvEntries,
             List<EjbLocalRefXml> webEjbLocalRefs) {
         this(sessionBeans, containerTransactions, methodPermissions, excludeList,
-                applicationExceptions, interceptorBindings, webEnvEntries, webEjbLocalRefs, List.of(), List.of());
+                applicationExceptions, interceptorBindings, webEnvEntries, webEjbLocalRefs, List.of(), List.of(), List.of());
     }
 
     public EjbJarDescriptor(
@@ -66,7 +68,22 @@ public record EjbJarDescriptor(
             List<EjbLocalRefXml> webEjbLocalRefs,
             List<ResourceRefXml> webResourceRefs) {
         this(sessionBeans, containerTransactions, methodPermissions, excludeList,
-                applicationExceptions, interceptorBindings, webEnvEntries, webEjbLocalRefs, webResourceRefs, List.of());
+                applicationExceptions, interceptorBindings, webEnvEntries, webEjbLocalRefs, webResourceRefs, List.of(), List.of());
+    }
+
+    public EjbJarDescriptor(
+            List<SessionBeanXml> sessionBeans,
+            List<ContainerTransactionXml> containerTransactions,
+            List<MethodPermissionXml> methodPermissions,
+            List<ExcludeListMethodXml> excludeList,
+            List<ApplicationExceptionXml> applicationExceptions,
+            List<InterceptorBindingXml> interceptorBindings,
+            List<EnvEntryXml> webEnvEntries,
+            List<EjbLocalRefXml> webEjbLocalRefs,
+            List<ResourceRefXml> webResourceRefs,
+            List<InterceptorDefXml> interceptors) {
+        this(sessionBeans, containerTransactions, methodPermissions, excludeList,
+                applicationExceptions, interceptorBindings, webEnvEntries, webEjbLocalRefs, webResourceRefs, interceptors, List.of());
     }
 
     public EjbJarDescriptor {
@@ -80,6 +97,7 @@ public record EjbJarDescriptor(
         webEjbLocalRefs = webEjbLocalRefs == null ? List.of() : List.copyOf(webEjbLocalRefs);
         webResourceRefs = webResourceRefs == null ? List.of() : List.copyOf(webResourceRefs);
         interceptors = interceptors == null ? List.of() : List.copyOf(interceptors);
+        webDataSources = webDataSources == null ? List.of() : List.copyOf(webDataSources);
     }
 
     public record MethodSelector(
@@ -239,6 +257,45 @@ public record EjbJarDescriptor(
     ) {
     }
 
+    public record TimerXml(
+            String second,
+            String minute,
+            String hour,
+            String dayOfMonth,
+            String month,
+            String dayOfWeek,
+            String year,
+            String start,
+            String end,
+            MethodSelector timeoutMethod,
+            boolean persistent,
+            String timezone,
+            String info
+    ) {
+        public TimerXml {
+            second = second != null ? second : "0";
+            minute = minute != null ? minute : "0";
+            hour = hour != null ? hour : "0";
+            dayOfMonth = dayOfMonth != null ? dayOfMonth : "*";
+            month = month != null ? month : "*";
+            dayOfWeek = dayOfWeek != null ? dayOfWeek : "*";
+            year = year != null ? year : "*";
+        }
+    }
+
+    public record DataSourceXml(
+            String name,
+            String className,
+            String serverName,
+            Integer portNumber,
+            String databaseName,
+            String url,
+            String user,
+            String password,
+            Boolean transactional
+    ) {
+    }
+
     public record SessionBeanXml(
             String ejbName,
             String ejbClass,
@@ -262,7 +319,10 @@ public record EjbJarDescriptor(
             AccessTimeoutXml accessTimeout,
             List<ConcurrentMethodXml> concurrentMethods,
             List<InterceptorMethodXml> postConstructMethods,
-            List<InterceptorMethodXml> preDestroyMethods
+            List<InterceptorMethodXml> preDestroyMethods,
+            MethodSelector timeoutMethod,
+            List<TimerXml> timers,
+            List<DataSourceXml> dataSources
     ) {
         public SessionBeanXml(
                 String ejbName,
@@ -272,7 +332,7 @@ public record EjbJarDescriptor(
                 String runAsRole) {
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     List.of(), false, null, List.of(), null, List.of(), List.of(), List.of(), List.of(),
-                    List.of(), List.of(), null, null, null, null, List.of(), List.of(), List.of());
+                    List.of(), List.of(), null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of());
         }
 
         public SessionBeanXml(
@@ -292,7 +352,7 @@ public record EjbJarDescriptor(
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     businessLocal, localBean, startup, dependsOn, concurrencyManagement,
                     asyncMethods, envEntries, ejbLocalRefs, List.of(), List.of(), List.of(),
-                    null, null, null, null, List.of(), List.of(), List.of());
+                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of());
         }
 
         public SessionBeanXml(
@@ -313,7 +373,7 @@ public record EjbJarDescriptor(
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     businessLocal, localBean, startup, dependsOn, concurrencyManagement,
                     asyncMethods, envEntries, ejbLocalRefs, resourceRefs, List.of(), List.of(),
-                    null, null, null, null, List.of(), List.of(), List.of());
+                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of());
         }
 
         public SessionBeanXml {
@@ -328,14 +388,23 @@ public record EjbJarDescriptor(
             concurrentMethods = concurrentMethods == null ? List.of() : List.copyOf(concurrentMethods);
             postConstructMethods = postConstructMethods == null ? List.of() : List.copyOf(postConstructMethods);
             preDestroyMethods = preDestroyMethods == null ? List.of() : List.copyOf(preDestroyMethods);
+            timers = timers == null ? List.of() : List.copyOf(timers);
+            dataSources = dataSources == null ? List.of() : List.copyOf(dataSources);
         }
     }
 
     public record ContainerTransactionXml(
             String ejbName,
             MethodSelector method,
-            TransactionAttributeType attribute
+            TransactionAttributeType attribute,
+            String methodIntf
     ) {
+        public ContainerTransactionXml(
+                String ejbName,
+                MethodSelector method,
+                TransactionAttributeType attribute) {
+            this(ejbName, method, attribute, null);
+        }
     }
 
     public record MethodPermissionXml(
@@ -440,9 +509,14 @@ public record EjbJarDescriptor(
         mergedInterceptorDefs.addAll(interceptors);
         mergedInterceptorDefs.addAll(other.interceptors);
 
+        List<DataSourceXml> mergedWebDataSources = new ArrayList<>(webDataSources.size() + other.webDataSources.size());
+        mergedWebDataSources.addAll(webDataSources);
+        mergedWebDataSources.addAll(other.webDataSources);
+
         return new EjbJarDescriptor(
                 mergedSessions, mergedTx, mergedPerms, mergedExcludes,
-                mergedAppEx, mergedInterceptors, mergedWebEnv, mergedWebRefs, mergedWebResRefs, mergedInterceptorDefs
+                mergedAppEx, mergedInterceptors, mergedWebEnv, mergedWebRefs, mergedWebResRefs,
+                mergedInterceptorDefs, mergedWebDataSources
         );
     }
 

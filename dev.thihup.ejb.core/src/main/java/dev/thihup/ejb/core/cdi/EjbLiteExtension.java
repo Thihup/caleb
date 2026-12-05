@@ -45,6 +45,7 @@ import jakarta.enterprise.inject.spi.ProcessInjectionTarget;
 import jakarta.enterprise.inject.spi.configurator.AnnotatedTypeConfigurator;
 import jakarta.enterprise.util.AnnotationLiteral;
 import jakarta.interceptor.AroundInvoke;
+import jakarta.interceptor.AroundTimeout;
 import jakarta.interceptor.Interceptors;
 import jakarta.transaction.UserTransaction;
 
@@ -145,7 +146,9 @@ public class EjbLiteExtension implements Extension {
         configurator.remove(a -> a.annotationType() == Interceptors.class);
         configurator.constructors().forEach(c -> c.remove(a -> a.annotationType() == Interceptors.class));
         configurator.methods().forEach(m -> m.remove(
-                a -> a.annotationType() == Interceptors.class || a.annotationType() == AroundInvoke.class));
+                a -> a.annotationType() == Interceptors.class
+                        || a.annotationType() == AroundInvoke.class
+                        || a.annotationType() == AroundTimeout.class));
         if (hasFinalNonPrivateMethod(beanClass)) {
             configurator.filterMethods(m -> {
                 int mod = m.getJavaMember().getModifiers();

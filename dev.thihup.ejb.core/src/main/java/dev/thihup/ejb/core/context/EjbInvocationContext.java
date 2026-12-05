@@ -22,8 +22,78 @@ public final class EjbInvocationContext {
     private static final ThreadLocal<Boolean> CONTAINER_INJECTION = ThreadLocal.withInitial(() -> Boolean.FALSE);
     private static final ThreadLocal<Deque<EjbBeanDescriptor>> INVOKED_DESCRIPTORS =
             ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ThreadLocal<TimeoutDispatch> TIMEOUT_DISPATCH = new ThreadLocal<>();
+    private static final StackWalker STACK_WALKER =
+            StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    public record TimeoutDispatch(Object target, Method method) {
+    }
 
     private EjbInvocationContext() {
+    }
+
+    public static void setTimeoutDispatch(Object target, Method method) {
+        if (target == null || method == null) {
+            TIMEOUT_DISPATCH.remove();
+        } else {
+            TIMEOUT_DISPATCH.set(new TimeoutDispatch(target, method));
+        }
+    }
+
+    public static TimeoutDispatch getTimeoutDispatch() {
+        return TIMEOUT_DISPATCH.get();
+    }
+
+    public static void restoreTimeoutDispatch(TimeoutDispatch previous) {
+        if (previous == null) {
+            TIMEOUT_DISPATCH.remove();
+        } else {
+            TIMEOUT_DISPATCH.set(previous);
+        }
+    }
+
+    public static void clearTimeoutDispatch() {
+        TIMEOUT_DISPATCH.remove();
+    }
+
+    public static boolean isDispatchingTimeout(Object target, Method method) {
+        TimeoutDispatch dispatch = TIMEOUT_DISPATCH.get();
+        return dispatch != null && dispatch.target() == target && dispatch.method().equals(method);
+    }
+
+    /**
+     * Returns {@code true} if the current Weld subclass interception is a direct Java
+     * {@code this.method()} self-invocation from inside the same bean instance rather than
+     * an EJB client-view invocation (through a client proxy or {@code EjbViewProxy}).
+     */
+    public static boolean isDirectSelfCall(Object target) {
+        if (target == null) {
+            return false;
+        }
+        Frame current = current();
+        if (current == null || current.target() != target) {
+            return false;
+        }
+        Class<?> beanClass = current.descriptor().beanClass();
+        return STACK_WALKER.walk(frames -> {
+            var it = frames.iterator();
+            boolean sawWeldSubclass = false;
+            while (it.hasNext()) {
+                Class<?> cls = it.next().getDeclaringClass();
+                String name = cls.getName();
+                if (!sawWeldSubclass) {
+                    if (name.contains("$Proxy$_$$_WeldSubclass")) {
+                        sawWeldSubclass = true;
+                    }
+                    continue;
+                }
+                if (name.contains("$Proxy$")) {
+                    return false;
+                }
+                return cls.isAssignableFrom(beanClass);
+            }
+            return false;
+        });
     }
 
     public static void pushInvokedDescriptor(EjbBeanDescriptor descriptor) {
@@ -67,6 +137,7 @@ public final class EjbInvocationContext {
         private final AtomicBoolean cancelCalled;
         private final Map<String, Object> contextData;
         private final Method invokedMethod;
+        private final boolean timeoutInvocation;
 
         public Frame(EjbBeanDescriptor descriptor,
                      Object target,
@@ -74,7 +145,7 @@ public final class EjbInvocationContext {
                      boolean asyncInvocation,
                      AtomicBoolean cancelCalled,
                      Map<String, Object> contextData) {
-            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, null);
+            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, null, false);
         }
 
         public Frame(EjbBeanDescriptor descriptor,
@@ -84,6 +155,17 @@ public final class EjbInvocationContext {
                      AtomicBoolean cancelCalled,
                      Map<String, Object> contextData,
                      Method invokedMethod) {
+            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, invokedMethod, false);
+        }
+
+        public Frame(EjbBeanDescriptor descriptor,
+                     Object target,
+                     Class<?> invokedBusinessInterface,
+                     boolean asyncInvocation,
+                     AtomicBoolean cancelCalled,
+                     Map<String, Object> contextData,
+                     Method invokedMethod,
+                     boolean timeoutInvocation) {
             this.descriptor = descriptor;
             this.target = target;
             this.invokedBusinessInterface = invokedBusinessInterface;
@@ -91,10 +173,15 @@ public final class EjbInvocationContext {
             this.cancelCalled = cancelCalled != null ? cancelCalled : new AtomicBoolean(false);
             this.contextData = contextData != null ? contextData : new HashMap<>();
             this.invokedMethod = invokedMethod;
+            this.timeoutInvocation = timeoutInvocation;
         }
 
         public Method invokedMethod() {
             return invokedMethod;
+        }
+
+        public boolean timeoutInvocation() {
+            return timeoutInvocation;
         }
 
         public EjbBeanDescriptor descriptor() {

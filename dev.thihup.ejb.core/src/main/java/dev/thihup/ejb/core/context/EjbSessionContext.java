@@ -117,7 +117,8 @@ public class EjbSessionContext implements SessionContext {
                 throw new IllegalStateException(methodName + " is not allowed for Bean-Managed Transactions (BMT)");
             }
             if (frame.invokedMethod() != null) {
-                TransactionAttributeType attr = frame.descriptor().resolveTransactionAttribute(frame.invokedMethod());
+                TransactionAttributeType attr = frame.descriptor().resolveTransactionAttribute(
+                        frame.invokedMethod(), frame.timeoutInvocation());
                 if (attr == TransactionAttributeType.SUPPORTS
                         || attr == TransactionAttributeType.NOT_SUPPORTED
                         || attr == TransactionAttributeType.NEVER) {

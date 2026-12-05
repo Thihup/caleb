@@ -188,7 +188,7 @@ public final class EjbMetadataScanner {
             statefulMetadata = scanStatefulMetadata(beanClass, stateful, tmType, sessionXml);
         }
 
-        EjbBeanDescriptor.TimerMetadata timerMetadata = scanTimerMetadata(beanClass, type);
+        EjbBeanDescriptor.TimerMetadata timerMetadata = scanTimerMetadata(beanClass, type, sessionXml);
         EjbBeanDescriptor.SecurityMetadata securityMetadata = scanSecurityMetadata(beanClass, ejbName, sessionXml, effectiveXml);
         List<EjbJarDescriptor.MethodSelector> xmlAsyncMethods =
                 sessionXml != null ? sessionXml.asyncMethods() : List.of();
@@ -273,12 +273,16 @@ public final class EjbMetadataScanner {
         return null;
     }
 
-    private static EjbBeanDescriptor.TimerMetadata scanTimerMetadata(Class<?> beanClass, SessionBeanType type) {
+    private static EjbBeanDescriptor.TimerMetadata scanTimerMetadata(
+            Class<?> beanClass,
+            SessionBeanType type,
+            EjbJarDescriptor.SessionBeanXml sessionXml) {
+        List<Method> allMethods = allHierarchyDeclaredMethods(beanClass);
         List<Method> timeoutMethods = findAnnotatedMethods(beanClass, Timeout.class);
         boolean implementsTimedObject = TimedObject.class.isAssignableFrom(beanClass);
 
         List<EjbBeanDescriptor.ScheduledMethod> scheduledMethods = new ArrayList<>();
-        for (Method method : allHierarchyDeclaredMethods(beanClass)) {
+        for (Method method : allMethods) {
             Schedules schedulesAnn = method.getAnnotation(Schedules.class);
             Schedule scheduleAnn = method.getAnnotation(Schedule.class);
             if (schedulesAnn != null) {
@@ -292,10 +296,25 @@ public final class EjbMetadataScanner {
             }
         }
 
+        Method xmlTimeoutMethod = null;
+        if (sessionXml != null) {
+            if (sessionXml.timeoutMethod() != null) {
+                xmlTimeoutMethod = resolveXmlTimerMethod(beanClass, allMethods, sessionXml.timeoutMethod(), "<timeout-method>");
+            }
+            for (EjbJarDescriptor.TimerXml timerXml : sessionXml.timers()) {
+                if (timerXml.timeoutMethod() == null) {
+                    throw new EJBException("XML <timer> on bean " + beanClass.getName() + " is missing <timeout-method>");
+                }
+                Method callbackMethod = resolveXmlTimerMethod(beanClass, allMethods, timerXml.timeoutMethod(), "<timer>");
+                validateTimerCallbackMethod(beanClass, callbackMethod, "<timer>");
+                scheduledMethods.add(new EjbBeanDescriptor.ScheduledMethod(callbackMethod, null, timerXml));
+            }
+        }
+
         if (type == SessionBeanType.STATEFUL) {
-            if (!timeoutMethods.isEmpty() || implementsTimedObject || !scheduledMethods.isEmpty()) {
+            if (!timeoutMethods.isEmpty() || implementsTimedObject || xmlTimeoutMethod != null || !scheduledMethods.isEmpty()) {
                 throw new EJBException("@Stateful bean " + beanClass.getName()
-                        + " cannot implement TimedObject or declare @Timeout, @Schedule, or @Schedules");
+                        + " cannot implement TimedObject or declare @Timeout, @Schedule, @Schedules, or XML timers");
             }
             return new EjbBeanDescriptor.TimerMetadata(null, List.of());
         }
@@ -321,8 +340,39 @@ public final class EjbMetadataScanner {
             }
             timeoutMethod = annotated;
         }
+        if (xmlTimeoutMethod != null) {
+            validateTimerCallbackMethod(beanClass, xmlTimeoutMethod, "<timeout-method>");
+            timeoutMethod = xmlTimeoutMethod;
+        }
 
         return new EjbBeanDescriptor.TimerMetadata(timeoutMethod, List.copyOf(scheduledMethods));
+    }
+
+    private static Method resolveXmlTimerMethod(Class<?> beanClass,
+                                                List<Method> allMethods,
+                                                EjbJarDescriptor.MethodSelector selector,
+                                                String context) {
+        Method fallback = null;
+        for (int i = allMethods.size() - 1; i >= 0; i--) {
+            Method method = allMethods.get(i);
+            if (!selector.matches(method)) {
+                continue;
+            }
+            int paramCount = method.getParameterCount();
+            boolean validSignature = method.getReturnType() == void.class
+                    && (paramCount == 0 || (paramCount == 1 && method.getParameterTypes()[0] == Timer.class));
+            if (validSignature) {
+                return method;
+            }
+            if (fallback == null) {
+                fallback = method;
+            }
+        }
+        if (fallback != null) {
+            return fallback;
+        }
+        throw new EJBException("XML " + context + " method '" + selector.methodName()
+                + "' not found on bean " + beanClass.getName());
     }
 
     private static void validateTimerCallbackMethod(Class<?> beanClass, Method method, String annotationName) {

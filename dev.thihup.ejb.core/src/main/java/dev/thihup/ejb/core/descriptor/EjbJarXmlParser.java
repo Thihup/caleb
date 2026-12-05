@@ -112,9 +112,10 @@ public final class EjbJarXmlParser {
         List<EjbJarDescriptor.EnvEntryXml> envEntries = parseEnvEntries(root);
         List<EjbJarDescriptor.EjbLocalRefXml> ejbLocalRefs = parseEjbRefs(root);
         List<EjbJarDescriptor.ResourceRefXml> resourceRefs = parseResourceRefs(root);
+        List<EjbJarDescriptor.DataSourceXml> dataSources = parseDataSources(root);
         return new EjbJarDescriptor(
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(),
-                envEntries, ejbLocalRefs, resourceRefs
+                envEntries, ejbLocalRefs, resourceRefs, List.of(), dataSources
         );
     }
 
@@ -260,6 +261,19 @@ public final class EjbJarXmlParser {
         List<EjbJarDescriptor.InterceptorMethodXml> preDestroyMethods =
                 parseInterceptorMethods(sessionEl, "pre-destroy");
 
+        EjbJarDescriptor.MethodSelector timeoutMethod = null;
+        List<Element> timeoutMethodEls = childElements(sessionEl, "timeout-method");
+        if (!timeoutMethodEls.isEmpty()) {
+            timeoutMethod = parseMethodSelector(timeoutMethodEls.get(0));
+        }
+
+        List<EjbJarDescriptor.TimerXml> timers = new ArrayList<>();
+        for (Element timerEl : childElements(sessionEl, "timer")) {
+            timers.add(parseTimer(timerEl));
+        }
+
+        List<EjbJarDescriptor.DataSourceXml> dataSources = parseDataSources(sessionEl);
+
         return new EjbJarDescriptor.SessionBeanXml(
                 ejbName,
                 ejbClass,
@@ -283,7 +297,74 @@ public final class EjbJarXmlParser {
                 accessTimeout,
                 concurrentMethods,
                 postConstructMethods,
-                preDestroyMethods
+                preDestroyMethods,
+                timeoutMethod,
+                timers,
+                dataSources
+        );
+    }
+
+    private static List<EjbJarDescriptor.DataSourceXml> parseDataSources(Element parent) {
+        List<EjbJarDescriptor.DataSourceXml> out = new ArrayList<>();
+        for (Element el : childElements(parent, "data-source")) {
+            String name = childText(el, "name");
+            if (name == null) {
+                continue;
+            }
+            String className = childText(el, "class-name");
+            String serverName = childText(el, "server-name");
+            String portRaw = childText(el, "port-number");
+            Integer portNumber = portRaw != null ? Integer.valueOf(portRaw) : null;
+            String databaseName = childText(el, "database-name");
+            String url = childText(el, "url");
+            String user = childText(el, "user");
+            String password = childText(el, "password");
+            String txRaw = childText(el, "transactional");
+            Boolean transactional = txRaw != null ? Boolean.valueOf(txRaw) : null;
+            out.add(new EjbJarDescriptor.DataSourceXml(
+                    name, className, serverName, portNumber, databaseName, url, user, password, transactional));
+        }
+        return out;
+    }
+
+    private static EjbJarDescriptor.TimerXml parseTimer(Element timerEl) {
+        String second = null;
+        String minute = null;
+        String hour = null;
+        String dayOfMonth = null;
+        String month = null;
+        String dayOfWeek = null;
+        String year = null;
+
+        List<Element> scheduleEls = childElements(timerEl, "schedule");
+        if (!scheduleEls.isEmpty()) {
+            Element scheduleEl = scheduleEls.get(0);
+            second = childText(scheduleEl, "second");
+            minute = childText(scheduleEl, "minute");
+            hour = childText(scheduleEl, "hour");
+            dayOfMonth = childText(scheduleEl, "day-of-month");
+            month = childText(scheduleEl, "month");
+            dayOfWeek = childText(scheduleEl, "day-of-week");
+            year = childText(scheduleEl, "year");
+        }
+
+        String start = childText(timerEl, "start");
+        String end = childText(timerEl, "end");
+
+        EjbJarDescriptor.MethodSelector timeoutMethod = null;
+        List<Element> tmEls = childElements(timerEl, "timeout-method");
+        if (!tmEls.isEmpty()) {
+            timeoutMethod = parseMethodSelector(tmEls.get(0));
+        }
+
+        String persistentRaw = childText(timerEl, "persistent");
+        boolean persistent = persistentRaw == null || Boolean.parseBoolean(persistentRaw);
+        String timezone = childText(timerEl, "timezone");
+        String info = childText(timerEl, "info");
+
+        return new EjbJarDescriptor.TimerXml(
+                second, minute, hour, dayOfMonth, month, dayOfWeek, year,
+                start, end, timeoutMethod, persistent, timezone, info
         );
     }
 
@@ -398,7 +479,8 @@ public final class EjbJarXmlParser {
         TransactionAttributeType attr = parseTransAttribute(childText(txEl, "trans-attribute"));
         for (Element methodEl : childElements(txEl, "method")) {
             String ejbName = requiredChildText(methodEl, "ejb-name", "container-transaction/method");
-            out.add(new EjbJarDescriptor.ContainerTransactionXml(ejbName, parseMethodSelector(methodEl), attr));
+            String methodIntf = childText(methodEl, "method-intf");
+            out.add(new EjbJarDescriptor.ContainerTransactionXml(ejbName, parseMethodSelector(methodEl), attr, methodIntf));
         }
     }
 
