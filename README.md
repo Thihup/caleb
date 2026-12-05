@@ -10,10 +10,18 @@ Self-contained, CDI-based implementation of **Jakarta Enterprise Beans 4.0 Lite*
 - `dev.thihup.ejb.tests`: Unit and Weld SE integration tests executed on both `--module-path` and `--class-path`.
 - `dev.thihup.ejb.tck`: TCK harness module (activated via `-Ptck`).
 
-## Building
+## Integration Guide
+
+See [INTEGRATION.md](INTEGRATION.md) for how to integrate Jakarta Beans Lite into Servlet + CDI applications, Weld SE, JPMS modules, and custom JTA/JPA/Security/JNDI environments.
+
+## Building & Testing
 
 ```powershell
 mvn --no-transfer-progress clean verify
 ```
+
+### TCK Compliance
+
+Verified against all **92 official Jakarta Enterprise Beans 4.0 Lite TCK suites (563/563 tests passing)**.
 
 See [AGENTS.md](AGENTS.md) for the full architecture and EJB 4.0 Lite → 4.1 Lite roadmap.

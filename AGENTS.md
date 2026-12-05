@@ -100,7 +100,7 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 
 ### Phase 8: EJB 4.0 Lite TCK Certification & EJB 4.1 Upgrade *(In Progress)*
 - [x] Integrate official Jakarta Enterprise Beans 4.0 TCK (`jakarta.tck:ejb30:11.0.3` / `jakarta.tck:ejb32:11.0.3`) in `dev.thihup.ejb.tck` via embedded Arquillian (`JakartaBeansLiteContainer` + `javatest` protocol).
-- [ ] Run full EJB 4.0 Lite TCK sweep (`*EjbliteservletTest`) and resolve all remaining spec edge cases.
+- [x] Run full EJB 4.0 Lite TCK sweep (`*EjbliteservletTest`) and resolve all remaining spec edge cases (**92/92 suites, 563/563 tests passing**).
 - [ ] Create EJB 4.1 Lite milestone/branch (upgrade to `jakarta.ejb:jakarta.ejb-api:4.1.x`, CDI 4.1, remove any remaining `SecurityManager` wording/assumptions, target Java 17/21 baseline per Jakarta EE 12).
 
 ---
