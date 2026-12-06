@@ -71,10 +71,9 @@ public final class EjbInvocationContext {
             return false;
         }
         Frame current = current();
-        if (current == null || current.target() != target) {
-            return false;
-        }
-        Class<?> beanClass = current.descriptor().beanClass();
+        Class<?> beanClass = (current != null && current.target() == target)
+                ? current.descriptor().beanClass()
+                : resolveTargetBeanClass(target.getClass());
         return STACK_WALKER.walk(frames -> {
             var it = frames.iterator();
             boolean sawWeldSubclass = false;
@@ -94,6 +93,14 @@ public final class EjbInvocationContext {
             }
             return false;
         });
+    }
+
+    private static Class<?> resolveTargetBeanClass(Class<?> cls) {
+        Class<?> current = cls;
+        while (current != null && current.getName().contains("$Proxy$")) {
+            current = current.getSuperclass();
+        }
+        return current != null ? current : cls;
     }
 
     public static void pushInvokedDescriptor(EjbBeanDescriptor descriptor) {
