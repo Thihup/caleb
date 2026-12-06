@@ -1,0 +1,90 @@
+name: tck
+
+on:
+  push:
+    branches:
+      - main
+  schedule:
+    # Weekly run every Sunday at 04:00 UTC
+    - cron: '0 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      java_version:
+        description: 'JDK version to run the TCK on'
+        required: false
+        default: '21'
+        type: choice
+        options:
+          - '17'
+          - '21'
+          - '25'
+
+concurrency:
+  group: tck-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tck:
+    name: TCK (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ejb30-lite-core
+            test: >-
+              com.sun.ts.tests.ejb30.lite.appexception.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.async.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.basic.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.ejbcontext.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.enventry.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.interceptor.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.lookup.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.naming.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.nointerface.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.packaging.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.singleton.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.tx.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.view.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb30.lite.xmloverride.**.*EjbliteservletTest
+          - name: ejb30-lite-stateful-concurrency
+            test: com.sun.ts.tests.ejb30.lite.stateful.concurrency.**.*EjbliteservletTest
+          - name: ejb30-lite-stateful-timeout
+            test: com.sun.ts.tests.ejb30.lite.stateful.timeout.**.*EjblitejspTest
+          - name: ejb32-lite-timer-basic
+            test: >-
+              com.sun.ts.tests.ejb32.lite.timer.basic.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb32.lite.timer.interceptor.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb32.lite.timer.service.**.*EjbliteservletTest,
+              com.sun.ts.tests.ejb32.lite.timer.timerconfig.**.*EjbliteservletTest
+          - name: ejb32-lite-timer-schedule
+            test: com.sun.ts.tests.ejb32.lite.timer.schedule.**.*EjbliteservletTest
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ inputs.java_version || '21' }}
+          cache: 'maven'
+
+      - name: Run EJB 4.0 Lite TCK (${{ matrix.name }})
+        env:
+          TEST_PATTERN: ${{ matrix.test }}
+        run: |
+          PATTERN="$(echo "$TEST_PATTERN" | tr -d ' \n')"
+          mvn --no-transfer-progress -Ptck -pl dev.thihup.ejb.tck -am test \
+            "-Dtest=${PATTERN}" \
+            "-Dsurefire.failIfNoSpecifiedTests=false"
+
+      - name: Upload Surefire Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tck-reports-${{ matrix.name }}
+          path: dev.thihup.ejb.tck/target/surefire-reports
+          retention-days: 14
+          if-no-files-found: ignore
