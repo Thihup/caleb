@@ -254,12 +254,16 @@ class ViewsInjectionAndJndiTest {
     }
 
     @Test
-    void invalidLiteViewsFailDeployment() {
+    void remoteViewFailsLiteDeployment() {
         assertThrows(DefinitionException.class, () -> {
             try (SeContainer container = newContainer(ForbiddenRemoteBean.class)) {
                 assertTrue(container.isRunning());
             }
         });
+    }
+
+    @Test
+    void invalidLocalInterfaceFailsDeployment() {
         assertThrows(DefinitionException.class, () -> {
             try (SeContainer container = newContainer(InvalidLocalInterfaceBean.class)) {
                 assertTrue(container.isRunning());

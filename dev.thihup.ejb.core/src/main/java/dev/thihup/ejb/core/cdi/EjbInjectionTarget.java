@@ -140,11 +140,12 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
     @Override
     public void inject(X instance, CreationalContext<X> ctx) {
         delegate.inject(instance, ctx);
+        X target = unwrapProxyInstance(instance);
 
         java.util.Map<Class<?>, Object> building = IN_CONSTRUCTION.get();
-        boolean registeredHere = building.putIfAbsent(targetClass, instance) == null;
+        boolean registeredHere = building.putIfAbsent(targetClass, target) == null;
 
-        if (instance instanceof jakarta.ejb.SessionBean sessionBean) {
+        if (target instanceof jakarta.ejb.SessionBean sessionBean) {
             Bean<?> scBean = beanManager.resolve(beanManager.getBeans(SessionContext.class));
             SessionContext sc = (SessionContext) beanManager.getReference(
                     scBean, SessionContext.class, beanManager.createCreationalContext(scBean));
@@ -162,7 +163,7 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
                 EJB ejb = field.getAnnotation(EJB.class);
                 Object resolved = resolveEjb(ejb, field.getType(), field.getDeclaringClass(), field.getName());
                 bindOptionalEjbEnv(ejb, field.getType(), field.getDeclaringClass(), field.getName());
-                setField(instance, field, resolved);
+                setField(target, field, resolved);
             }
             for (Method setter : ejbSetters) {
                 EJB ejb = setter.getAnnotation(EJB.class);
@@ -170,13 +171,13 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
                 String propName = setterPropertyName(setter.getName());
                 Object resolved = resolveEjb(ejb, paramType, setter.getDeclaringClass(), propName);
                 bindOptionalEjbEnv(ejb, paramType, setter.getDeclaringClass(), propName);
-                invokeSetter(instance, setter, resolved);
+                invokeSetter(target, setter, resolved);
             }
             for (Field field : resourceFields) {
                 Resource resource = field.getAnnotation(Resource.class);
                 Object resolved = resolveResource(resource, field.getType(), field.getDeclaringClass(), field.getName());
                 if (resolved != SKIP_INJECTION) {
-                    setField(instance, field, resolved);
+                    setField(target, field, resolved);
                 }
             }
             for (Method setter : resourceSetters) {
@@ -184,10 +185,10 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
                 Object resolved = resolveResource(resource, setter.getParameterTypes()[0],
                         setter.getDeclaringClass(), setterPropertyName(setter.getName()));
                 if (resolved != SKIP_INJECTION) {
-                    invokeSetter(instance, setter, resolved);
+                    invokeSetter(target, setter, resolved);
                 }
             }
-            injectDescriptorTargets(instance);
+            injectDescriptorTargets(target);
         } catch (RuntimeException | Error ex) {
             if (registeredHere) {
                 building.remove(targetClass);
@@ -201,14 +202,39 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         }
     }
 
+    /**
+     * Unwraps CDI container interceptor proxies (such as OpenWebBeans {@code OwbInterceptorProxy})
+     * so field/setter injection and lifecycle callbacks operate on the real bean instance.
+     */
+    @SuppressWarnings("unchecked")
+    private static <T> T unwrapProxyInstance(T instance) {
+        if (instance == null) {
+            return null;
+        }
+        try {
+            Field proxiedField = instance.getClass().getDeclaredField("owbIntDecProxiedInstance");
+            proxiedField.setAccessible(true);
+            Object unwrapped = proxiedField.get(instance);
+            if (unwrapped != null) {
+                return (T) unwrapped;
+            }
+        } catch (NoSuchFieldException ignored) {
+            // Not an OpenWebBeans interceptor proxy
+        } catch (IllegalAccessException ignored) {
+            // Fall back to original instance
+        }
+        return instance;
+    }
+
     @Override
     public void postConstruct(X instance) {
+        Object target = unwrapProxyInstance(instance);
         EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
         if (descriptor == null) {
             try {
                 delegate.postConstruct(instance);
             } finally {
-                clearInConstruction(targetClass, instance);
+                clearInConstruction(targetClass, target);
             }
             return;
         }
@@ -218,10 +244,10 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         }
         boolean startedTx = beginLifecycleTxIfNeeded(descriptor, jakarta.annotation.PostConstruct.class);
         dev.thihup.ejb.core.context.EjbInvocationContext.push(new dev.thihup.ejb.core.context.EjbInvocationContext.Frame(
-                descriptor, instance, descriptor.beanClass(), false, null, new HashMap<>()));
+                descriptor, target, descriptor.beanClass(), false, null, new HashMap<>()));
         try {
             dev.thihup.ejb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
-                    descriptor, instance, jakarta.annotation.PostConstruct.class,
+                    descriptor, target, jakarta.annotation.PostConstruct.class,
                     registry.xmlDescriptor(), beanManager, () -> delegate.postConstruct(instance));
             if (startedTx) {
                 completeLifecycleTx();
@@ -240,7 +266,7 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         } finally {
             dev.thihup.ejb.core.context.EjbInvocationContext.pop();
             resumeTx(suspended);
-            clearInConstruction(targetClass, instance);
+            clearInConstruction(targetClass, target);
         }
     }
 
@@ -260,6 +286,7 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
 
     @Override
     public void preDestroy(X instance) {
+        Object target = unwrapProxyInstance(instance);
         EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
         if (descriptor == null) {
             delegate.preDestroy(instance);
@@ -271,10 +298,10 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         }
         boolean startedTx = beginLifecycleTxIfNeeded(descriptor, jakarta.annotation.PreDestroy.class);
         dev.thihup.ejb.core.context.EjbInvocationContext.push(new dev.thihup.ejb.core.context.EjbInvocationContext.Frame(
-                descriptor, instance, descriptor.beanClass(), false, null, new HashMap<>()));
+                descriptor, target, descriptor.beanClass(), false, null, new HashMap<>()));
         try {
             dev.thihup.ejb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
-                    descriptor, instance, jakarta.annotation.PreDestroy.class,
+                    descriptor, target, jakarta.annotation.PreDestroy.class,
                     registry.xmlDescriptor(), beanManager, () -> delegate.preDestroy(instance));
             if (startedTx) {
                 completeLifecycleTx();

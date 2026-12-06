@@ -460,7 +460,10 @@ class TimerServiceTest {
                 assertTrue(container.isRunning());
             }
         });
+    }
 
+    @Test
+    void statefulDeclaringTimeoutFailsDeployment() {
         // @Stateful declaring @Timeout fails scanning
         assertThrows(DefinitionException.class, () -> {
             try (SeContainer container = newContainer(StatefulWithTimeoutAnnotationBean.class)) {

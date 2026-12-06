@@ -110,11 +110,7 @@ public class EjbAsyncInterceptor {
     }
 
     private static Class<?> resolveBeanClass(Class<?> candidate) {
-        Class<?> current = candidate;
-        while (current != null && current.getName().contains("$Proxy$")) {
-            current = current.getSuperclass();
-        }
-        return current != null ? current : candidate;
+        return EjbInvocationContext.resolveBeanClass(candidate);
     }
 
     private static final class CancellableFuture implements Future<Object> {

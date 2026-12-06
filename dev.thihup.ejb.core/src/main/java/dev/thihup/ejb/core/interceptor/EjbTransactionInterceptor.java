@@ -298,10 +298,6 @@ public class EjbTransactionInterceptor {
     }
 
     private static Class<?> resolveBeanClass(Class<?> candidate) {
-        Class<?> current = candidate;
-        while (current != null && current.getName().contains("$Proxy$")) {
-            current = current.getSuperclass();
-        }
-        return current != null ? current : candidate;
+        return dev.thihup.ejb.core.context.EjbInvocationContext.resolveBeanClass(candidate);
     }
 }

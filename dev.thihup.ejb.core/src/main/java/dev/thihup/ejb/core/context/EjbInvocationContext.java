@@ -73,20 +73,20 @@ public final class EjbInvocationContext {
         Frame current = current();
         Class<?> beanClass = (current != null && current.target() == target)
                 ? current.descriptor().beanClass()
-                : resolveTargetBeanClass(target.getClass());
+                : resolveBeanClass(target.getClass());
         return STACK_WALKER.walk(frames -> {
             var it = frames.iterator();
-            boolean sawWeldSubclass = false;
+            boolean sawProxySubclass = false;
             while (it.hasNext()) {
                 Class<?> cls = it.next().getDeclaringClass();
                 String name = cls.getName();
-                if (!sawWeldSubclass) {
-                    if (name.contains("$Proxy$_$$_WeldSubclass")) {
-                        sawWeldSubclass = true;
+                if (!sawProxySubclass) {
+                    if (name.contains("$Proxy$_$$_WeldSubclass") || name.contains("$$OwbInterceptProxy")) {
+                        sawProxySubclass = true;
                     }
                     continue;
                 }
-                if (name.contains("$Proxy$")) {
+                if (isCdiProxyClassName(name)) {
                     return false;
                 }
                 return cls.isAssignableFrom(beanClass);
@@ -95,12 +95,43 @@ public final class EjbInvocationContext {
         });
     }
 
-    private static Class<?> resolveTargetBeanClass(Class<?> cls) {
+    /**
+     * Resolves the underlying bean implementation class from a CDI proxy class
+     * (Weld {@code $Proxy$}, OpenWebBeans {@code $$Owb*}, etc.).
+     */
+    public static Class<?> resolveBeanClass(Class<?> cls) {
         Class<?> current = cls;
-        while (current != null && current.getName().contains("$Proxy$")) {
+        while (current != null && isCdiProxyClassName(current.getName())) {
             current = current.getSuperclass();
         }
         return current != null ? current : cls;
+    }
+
+    /**
+     * Unwraps CDI container interceptor proxies (such as OpenWebBeans {@code OwbInterceptorProxy})
+     * so field/setter injection, stateful instance tracking, and lifecycle callbacks operate on
+     * the real bean instance.
+     */
+    @SuppressWarnings("unchecked")
+    public static <T> T unwrapProxyInstance(T instance) {
+        if (instance == null) {
+            return null;
+        }
+        try {
+            java.lang.reflect.Field proxiedField = instance.getClass().getDeclaredField("owbIntDecProxiedInstance");
+            proxiedField.setAccessible(true);
+            Object unwrapped = proxiedField.get(instance);
+            if (unwrapped != null) {
+                return (T) unwrapped;
+            }
+        } catch (NoSuchFieldException | IllegalAccessException ignored) {
+            // Not an OpenWebBeans interceptor proxy
+        }
+        return instance;
+    }
+
+    private static boolean isCdiProxyClassName(String name) {
+        return name.contains("$Proxy$") || name.contains("$$Owb");
     }
 
     public static void pushInvokedDescriptor(EjbBeanDescriptor descriptor) {

@@ -11,8 +11,8 @@ This guide explains how to integrate **Jakarta Beans Lite** (`dev.thihup.ejb`) i
 
 ## 1. Requirements
 
-- **Java 17+**
-- **Jakarta CDI 4.0** container (e.g., Weld 5.x)
+- **Java 17+** (Java 21+ for Piranha 25.x)
+- **Jakarta CDI 4.0+** container (validated against **Weld 5.x/6.x** and **Apache OpenWebBeans 4.x**)
 - **Jakarta Enterprise Beans 4.0 API** (`jakarta.ejb:jakarta.ejb-api:4.0.1`, brought in transitively by `dev.thihup.ejb.core`)
 - Optional: **Jakarta Servlet 6.0** container if using `dev.thihup.ejb.servlet`
 
@@ -42,9 +42,9 @@ Add `dev.thihup.ejb.core` and `dev.thihup.ejb.servlet` to your `pom.xml`:
 </dependencies>
 ```
 
-### Standalone Weld SE Application
+### Standalone CDI SE Application (Weld SE or OpenWebBeans SE)
 
-For non-Servlet environments (CLI tools, microservices, JUnit 5 tests), only `dev.thihup.ejb.core` is required alongside `weld-se-core`:
+For non-Servlet environments (CLI tools, microservices, JUnit 5 tests), only `dev.thihup.ejb.core` is required alongside a CDI SE implementation (`weld-se-core` or `openwebbeans-se`):
 
 ```xml
 <dependencies>
@@ -54,13 +54,31 @@ For non-Servlet environments (CLI tools, microservices, JUnit 5 tests), only `de
         <version>4.0.0-SNAPSHOT</version>
     </dependency>
 
+    <!-- Option A: Weld SE -->
     <dependency>
         <groupId>org.jboss.weld.se</groupId>
         <artifactId>weld-se-core</artifactId>
         <version>5.1.3.Final</version>
     </dependency>
+
+    <!-- Option B: Apache OpenWebBeans SE -->
+    <!--
+    <dependency>
+        <groupId>org.apache.openwebbeans</groupId>
+        <artifactId>openwebbeans-se</artifactId>
+        <version>4.0.3</version>
+    </dependency>
+    -->
 </dependencies>
 ```
+
+### Runnable Servlet Container Examples
+
+Complete, tested embedded examples are included in `examples/`:
+
+- **Apache Tomcat 10.1 + Weld:** `examples/tomcat` (Java 17+)
+- **Eclipse Jetty 12 (EE10) + Weld:** `examples/jetty` (Java 17+)
+- **Piranha 25.x + Weld:** `examples/piranha` (Java 21+, automatically enabled by Maven profile on JDK 21+)
 
 ---
 

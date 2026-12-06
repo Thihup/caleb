@@ -143,6 +143,10 @@ public class EjbConcurrencyInterceptor {
     }
 
     private static boolean isContainerCallback(EjbBeanDescriptor descriptor, Method method) {
+        if (method.isAnnotationPresent(jakarta.interceptor.AroundTimeout.class)
+                || method.isAnnotationPresent(jakarta.interceptor.AroundInvoke.class)) {
+            return true;
+        }
         EjbBeanDescriptor.StatefulMetadata sf = descriptor.statefulMetadata();
         if (sf != null) {
             if (method.equals(sf.afterBeginMethod())
@@ -158,10 +162,6 @@ public class EjbConcurrencyInterceptor {
     }
 
     private static Class<?> resolveBeanClass(Class<?> candidate) {
-        Class<?> current = candidate;
-        while (current != null && current.getName().contains("$Proxy$")) {
-            current = current.getSuperclass();
-        }
-        return current != null ? current : candidate;
+        return EjbInvocationContext.resolveBeanClass(candidate);
     }
 }

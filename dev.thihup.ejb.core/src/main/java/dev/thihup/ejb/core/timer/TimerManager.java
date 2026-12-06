@@ -62,6 +62,14 @@ public class TimerManager {
     private final EjbJarDescriptor xmlDescriptor;
     private final ConcurrentHashMap<String, EjbTimer> timers = new ConcurrentHashMap<>();
 
+    protected TimerManager() {
+        this.timerStoreProvider = null;
+        this.transactionProvider = null;
+        this.beanManager = null;
+        this.registry = null;
+        this.xmlDescriptor = EjbJarDescriptor.EMPTY;
+    }
+
     public TimerManager(TimerStoreProvider timerStoreProvider,
                         TransactionProvider transactionProvider,
                         BeanManager beanManager,

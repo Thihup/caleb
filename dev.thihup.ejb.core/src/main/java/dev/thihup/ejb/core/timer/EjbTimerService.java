@@ -22,6 +22,11 @@ public class EjbTimerService implements TimerService {
     private final TimerManager timerManager;
     private final EjbBeanDescriptor fixedDescriptor;
 
+    protected EjbTimerService() {
+        this.timerManager = null;
+        this.fixedDescriptor = null;
+    }
+
     public EjbTimerService(TimerManager timerManager) {
         this(timerManager, null);
     }

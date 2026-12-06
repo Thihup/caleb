@@ -37,6 +37,13 @@ public class EjbSessionContext implements SessionContext {
     private final NamingProvider namingProvider;
     private final BeanManager beanManager;
 
+    protected EjbSessionContext() {
+        this.transactionProvider = null;
+        this.securityContextProvider = null;
+        this.namingProvider = null;
+        this.beanManager = null;
+    }
+
     public EjbSessionContext(TransactionProvider transactionProvider,
                              SecurityContextProvider securityContextProvider,
                              NamingProvider namingProvider,

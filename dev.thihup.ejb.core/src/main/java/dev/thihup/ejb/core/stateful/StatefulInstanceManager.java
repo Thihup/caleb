@@ -25,13 +25,14 @@ public class StatefulInstanceManager {
 
     public StatefulInstanceState getOrCreateState(Object instance) {
         expungeStaleEntries();
-        IdentityWeakKey lookupKey = new IdentityWeakKey(instance, null);
+        Object unwrapped = dev.thihup.ejb.core.context.EjbInvocationContext.unwrapProxyInstance(instance);
+        IdentityWeakKey lookupKey = new IdentityWeakKey(unwrapped, null);
         StatefulInstanceState existing = states.get(lookupKey);
         if (existing != null) {
             return existing;
         }
         StatefulInstanceState created = new StatefulInstanceState(System.nanoTime());
-        StatefulInstanceState race = states.putIfAbsent(new IdentityWeakKey(instance, refQueue), created);
+        StatefulInstanceState race = states.putIfAbsent(new IdentityWeakKey(unwrapped, refQueue), created);
         return race != null ? race : created;
     }
 

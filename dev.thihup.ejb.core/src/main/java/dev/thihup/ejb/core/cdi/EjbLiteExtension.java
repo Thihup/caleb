@@ -69,12 +69,16 @@ import java.util.Optional;
 public class EjbLiteExtension implements Extension {
 
     private static final Annotation EJB_MANAGED_LITERAL = new EjbManagedLiteral();
+    private static final Map<BeforeBeanDiscovery, EjbLiteExtension> ACTIVE_BY_BBD =
+            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private static final ThreadLocal<EjbJarDescriptor> PENDING_EXTRA_DESCRIPTOR = new ThreadLocal<>();
 
     private final EjbRegistry registry = new EjbRegistry();
     private final StatefulInstanceManager statefulInstanceManager = new StatefulInstanceManager();
     private final List<Class<?>> discoveredClasses = new ArrayList<>();
     private final EjbJarDescriptor extraDescriptor;
     private EjbJarDescriptor ejbJarDescriptor = EjbJarDescriptor.EMPTY;
+    private boolean superseded;
     private TransactionProvider transactionProvider;
     private SecurityContextProvider securityContextProvider;
     private NamingProvider namingProvider;
@@ -89,9 +93,31 @@ public class EjbLiteExtension implements Extension {
 
     public EjbLiteExtension(EjbJarDescriptor extraDescriptor) {
         this.extraDescriptor = extraDescriptor != null ? extraDescriptor : EjbJarDescriptor.EMPTY;
+        if (extraDescriptor != null && extraDescriptor != EjbJarDescriptor.EMPTY) {
+            PENDING_EXTRA_DESCRIPTOR.set(extraDescriptor);
+        }
     }
 
     public void beforeBeanDiscovery(@Observes BeforeBeanDiscovery bbd) {
+        EjbJarDescriptor effectiveExtra = this.extraDescriptor;
+        EjbJarDescriptor pending = PENDING_EXTRA_DESCRIPTOR.get();
+        if (pending != null) {
+            PENDING_EXTRA_DESCRIPTOR.remove();
+            if (effectiveExtra == EjbJarDescriptor.EMPTY) {
+                effectiveExtra = pending;
+            } else if (effectiveExtra != pending) {
+                effectiveExtra = effectiveExtra.merge(pending);
+            }
+        }
+        synchronized (ACTIVE_BY_BBD) {
+            EjbLiteExtension primary = ACTIVE_BY_BBD.get(bbd);
+            if (primary != null && primary != this) {
+                primary.mergeExtraDescriptor(effectiveExtra);
+                this.superseded = true;
+                return;
+            }
+            ACTIVE_BY_BBD.put(bbd, this);
+        }
         ClassLoader cl = Thread.currentThread().getContextClassLoader();
         this.transactionProvider = SpiLoader.loadHighestPriority(TransactionProvider.class, TransactionProvider::priority, cl);
         this.securityContextProvider = SpiLoader.loadHighestPriority(SecurityContextProvider.class, SecurityContextProvider::priority, cl);
@@ -102,7 +128,7 @@ public class EjbLiteExtension implements Extension {
                 DeploymentDescriptorProvider.class, DeploymentDescriptorProvider::priority, cl);
 
         EjbJarDescriptor parsed = EjbJarXmlParser.parse(deploymentDescriptorProvider.openEjbJarDescriptors(cl));
-        this.ejbJarDescriptor = parsed.merge(extraDescriptor);
+        this.ejbJarDescriptor = parsed.merge(effectiveExtra);
         this.registry.setXmlDescriptor(this.ejbJarDescriptor);
 
         bbd.addStereotype(Stateless.class, Dependent.Literal.INSTANCE);
@@ -110,7 +136,17 @@ public class EjbLiteExtension implements Extension {
         bbd.addStereotype(Singleton.class, ApplicationScoped.Literal.INSTANCE);
     }
 
+    private void mergeExtraDescriptor(EjbJarDescriptor additional) {
+        if (additional != null) {
+            this.ejbJarDescriptor = this.ejbJarDescriptor.merge(additional);
+            this.registry.setXmlDescriptor(this.ejbJarDescriptor);
+        }
+    }
+
     public <T> void processAnnotatedType(@Observes ProcessAnnotatedType<T> pat) {
+        if (superseded) {
+            return;
+        }
         AnnotatedType<T> annotatedType = pat.getAnnotatedType();
         Class<T> beanClass = annotatedType.getJavaClass();
         if (beanClass.isInterface()
@@ -120,6 +156,7 @@ public class EjbLiteExtension implements Extension {
             return;
         }
         discoveredClasses.add(beanClass);
+        stripEjbManagedResourceAnnotations(pat, annotatedType);
         List<EjbJarDescriptor.SessionBeanXml> xmlMatches = ejbJarDescriptor.findAllSessionBeansByClass(beanClass);
         if (!beanClass.isAnnotationPresent(Stateless.class)
                 && !beanClass.isAnnotationPresent(Stateful.class)
@@ -171,6 +208,9 @@ public class EjbLiteExtension implements Extension {
     }
 
     public void afterBeanDiscovery(@Observes AfterBeanDiscovery abd, BeanManager beanManager) {
+        if (superseded) {
+            return;
+        }
         abd.addBean()
                 .beanClass(EjbRegistry.class)
                 .types(EjbRegistry.class, Object.class)
@@ -254,6 +294,9 @@ public class EjbLiteExtension implements Extension {
     }
 
     public <X> void processInjectionTarget(@Observes ProcessInjectionTarget<X> pit, BeanManager beanManager) {
+        if (superseded) {
+            return;
+        }
         Class<?> javaClass = pit.getAnnotatedType().getJavaClass();
         if (EjbInjectionTarget.hasEjbOrResourceMembers(javaClass)
                 || ejbJarDescriptor.hasInjectionTargetClass(javaClass)
@@ -271,6 +314,9 @@ public class EjbLiteExtension implements Extension {
     }
 
     public void afterDeploymentValidation(@Observes AfterDeploymentValidation adv, BeanManager beanManager) {
+        if (superseded) {
+            return;
+        }
         String moduleName = System.getProperty("dev.thihup.ejb.moduleName", "default");
         Map<String, VisitState> states = new HashMap<>();
         try {
@@ -561,6 +607,9 @@ public class EjbLiteExtension implements Extension {
     }
 
     public void beforeShutdown(@Observes BeforeShutdown bs) {
+        if (superseded) {
+            return;
+        }
         if (timerManager != null) {
             timerManager.cancelAll();
         }
@@ -631,6 +680,34 @@ public class EjbLiteExtension implements Extension {
             }
         }
         return false;
+    }
+
+    private static <T> void stripEjbManagedResourceAnnotations(ProcessAnnotatedType<T> pat, AnnotatedType<T> annotatedType) {
+        boolean hasManagedResource = annotatedType.getFields().stream()
+                .anyMatch(f -> f.isAnnotationPresent(jakarta.annotation.Resource.class)
+                        && isEjbManagedResourceType(f.getJavaMember().getType()))
+                || annotatedType.getMethods().stream()
+                .anyMatch(m -> m.isAnnotationPresent(jakarta.annotation.Resource.class)
+                        && m.getJavaMember().getParameterCount() == 1
+                        && isEjbManagedResourceType(m.getJavaMember().getParameterTypes()[0]));
+        if (!hasManagedResource) {
+            return;
+        }
+        AnnotatedTypeConfigurator<T> configurator = pat.configureAnnotatedType();
+        configurator.filterFields(f -> f.isAnnotationPresent(jakarta.annotation.Resource.class)
+                        && isEjbManagedResourceType(f.getJavaMember().getType()))
+                .forEach(f -> f.remove(a -> a.annotationType() == jakarta.annotation.Resource.class));
+        configurator.filterMethods(m -> m.isAnnotationPresent(jakarta.annotation.Resource.class)
+                        && m.getJavaMember().getParameterCount() == 1
+                        && isEjbManagedResourceType(m.getJavaMember().getParameterTypes()[0]))
+                .forEach(m -> m.remove(a -> a.annotationType() == jakarta.annotation.Resource.class));
+    }
+
+    private static boolean isEjbManagedResourceType(Class<?> type) {
+        return type == SessionContext.class
+                || type == EJBContext.class
+                || type == TimerService.class
+                || type == UserTransaction.class;
     }
 
     private static boolean hasExplicitCdiScope(AnnotatedType<?> annotatedType) {

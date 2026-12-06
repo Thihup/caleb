@@ -41,6 +41,9 @@
         <module>dev.thihup.ejb.core</module>
         <module>dev.thihup.ejb.servlet</module>
         <module>dev.thihup.ejb.tests</module>
+        <module>dev.thihup.ejb.tests.owb</module>
+        <module>examples/tomcat</module>
+        <module>examples/jetty</module>
     </modules>
 
     <properties>
@@ -54,6 +57,7 @@
         <jakarta.inject.version>2.0.1</jakarta.inject.version>
         <jakarta.servlet.version>6.0.0</jakarta.servlet.version>
         <weld.version>5.1.3.Final</weld.version>
+        <openwebbeans.version>4.0.3</openwebbeans.version>
         <junit.version>5.11.4</junit.version>
         <maven.deploy.skip>false</maven.deploy.skip>
         <jacocoArgLine></jacocoArgLine>
@@ -116,6 +120,11 @@
                 <groupId>org.jboss.weld.se</groupId>
                 <artifactId>weld-se-core</artifactId>
                 <version>${weld.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.apache.openwebbeans</groupId>
+                <artifactId>openwebbeans-se</artifactId>
+                <version>${openwebbeans.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.junit.jupiter</groupId>
@@ -227,7 +236,11 @@
                         <skipPublishing>${maven.deploy.skip}</skipPublishing>
                         <excludeArtifacts>
                             <excludeArtifact>dev.thihup.ejb.tests</excludeArtifact>
+                            <excludeArtifact>dev.thihup.ejb.tests.owb</excludeArtifact>
                             <excludeArtifact>dev.thihup.ejb.tck</excludeArtifact>
+                            <excludeArtifact>jakarta-beans-lite-example-tomcat</excludeArtifact>
+                            <excludeArtifact>jakarta-beans-lite-example-jetty</excludeArtifact>
+                            <excludeArtifact>jakarta-beans-lite-example-piranha</excludeArtifact>
                         </excludeArtifacts>
                     </configuration>
                 </plugin>
@@ -268,6 +281,15 @@
                     </plugin>
                 </plugins>
             </build>
+        </profile>
+        <profile>
+            <id>java21-examples</id>
+            <activation>
+                <jdk>[21,)</jdk>
+            </activation>
+            <modules>
+                <module>examples/piranha</module>
+            </modules>
         </profile>
         <profile>
             <id>tck</id>
