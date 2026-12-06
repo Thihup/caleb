@@ -81,6 +81,16 @@
                         <include>org/jboss/cdi/tck/tests/alternative/enterprise/SessionBeanAlternativeTest.java</include>
                         <include>org/jboss/cdi/tck/tests/alternative/selection/enterprise/EnterpriseSelectedAlternative01Test.java</include>
                         <include>org/jboss/cdi/tck/tests/interceptors/definition/enterprise/simpleInterception/SessionBeanInterceptorDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/decorators/invocation/enterprise/EnterpriseDecoratorInvocationTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/context/passivating/broken/**/enterprise/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/context/passivating/enterprise/NonPassivationCapableSessionBeanTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/context/passivating/enterprise/invalid/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/deployment/discovery/enterprise/annotated/EnterpriseDefaultBeanDiscoveryModeTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/extensions/annotated/delivery/ejb/EnterpriseWithAnnotationsTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/disposal/method/definition/broken/enterprise/methodOnSessionBean/DisposalMethodOnSessionBeanTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/inheritance/specialization/enterprise/broken/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/inheritance/specialization/producer/method/enterprise/EnterpriseProducerMethodSpecializationTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/lookup/typesafe/resolution/interceptor/ejb/EnterpriseResolutionByTypeTest.java</include>
                     </includes>
                     <systemPropertyVariables>
                         <org.jboss.cdi.tck.libraryDirectory>${project.build.directory}/tck-libs</org.jboss.cdi.tck.libraryDirectory>

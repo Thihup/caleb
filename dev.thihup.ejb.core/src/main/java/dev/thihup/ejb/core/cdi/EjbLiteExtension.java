@@ -792,15 +792,53 @@ public class EjbLiteExtension implements Extension {
                                 + " is not allowed on session bean " + beanClass.getName());
             }
         }
-        // CDI 4.0 §3.2.2: A non-static producer method of a session bean must be a business method
+        // CDI 4.0 §3.2.2 & §3.4.2: Non-static producer or disposer method of a session bean must be a business method
         for (var method : annotatedType.getMethods()) {
+            Method javaMethod = method.getJavaMember();
             if (method.isAnnotationPresent(jakarta.enterprise.inject.Produces.class)) {
-                Method javaMethod = method.getJavaMember();
                 if (!Modifier.isStatic(javaMethod.getModifiers())
                         && !isBusinessMethodOfSessionBean(javaMethod, descriptor)) {
                     throw new jakarta.enterprise.inject.spi.DefinitionException(
                             "Non-static @Produces method " + javaMethod.getName()
                                     + " is not a business method of session bean " + beanClass.getName());
+                }
+            }
+            boolean hasDisposes = method.getParameters().stream()
+                    .anyMatch(p -> p.isAnnotationPresent(jakarta.enterprise.inject.Disposes.class));
+            if (hasDisposes && !Modifier.isStatic(javaMethod.getModifiers())
+                    && !isBusinessMethodOfSessionBean(javaMethod, descriptor)) {
+                throw new jakarta.enterprise.inject.spi.DefinitionException(
+                        "Non-static @Disposes method " + javaMethod.getName()
+                                + " is not a business method of session bean " + beanClass.getName());
+            }
+        }
+        // CDI 4.0 §3.2.4: A specializing session bean must directly extend another session bean
+        // and support all local client views of the specialized session bean
+        if (annotatedType.isAnnotationPresent(jakarta.enterprise.inject.Specializes.class)) {
+            Class<?> superClass = beanClass.getSuperclass();
+            if (superClass == null || superClass == Object.class
+                    || (!superClass.isAnnotationPresent(Stateless.class)
+                    && !superClass.isAnnotationPresent(Stateful.class)
+                    && !superClass.isAnnotationPresent(Singleton.class))) {
+                throw new jakarta.enterprise.inject.spi.DefinitionException(
+                        "@Specializes session bean " + beanClass.getName()
+                                + " must directly extend another session bean");
+            }
+            Optional<EjbBeanDescriptor> superDescriptor = EjbMetadataScanner.scan(superClass, EjbJarDescriptor.EMPTY);
+            if (superDescriptor.isPresent()) {
+                EjbBeanDescriptor sup = superDescriptor.get();
+                for (Class<?> requiredLocal : sup.localInterfaces()) {
+                    if (!descriptor.localInterfaces().contains(requiredLocal)) {
+                        throw new jakarta.enterprise.inject.spi.DefinitionException(
+                                "@Specializes session bean " + beanClass.getName()
+                                        + " must support local business interface " + requiredLocal.getName()
+                                        + " of specialized bean " + superClass.getName());
+                    }
+                }
+                if (sup.noInterfaceView() && !descriptor.noInterfaceView()) {
+                    throw new jakarta.enterprise.inject.spi.DefinitionException(
+                            "@Specializes session bean " + beanClass.getName()
+                                    + " must support no-interface view of specialized bean " + superClass.getName());
                 }
             }
         }

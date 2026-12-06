@@ -139,7 +139,7 @@ class CdiEjbIntegrationTest {
 
     @Stateless
     @Specializes
-    public static class SpecializedGreetingBean extends BaseGreetingBean {
+    public static class SpecializedGreetingBean extends BaseGreetingBean implements GreetingService {
         @Override
         public String greet() {
             return "specialized";

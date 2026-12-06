@@ -327,7 +327,8 @@ public class JakartaBeansLiteCdiContainer implements DeployableContainer<Jakarta
         if (cls.isInterface() || cls.isAnnotation() || cls.isEnum() || cls.isSynthetic()) {
             return false;
         }
-        if (Modifier.isAbstract(cls.getModifiers())) {
+        if (Modifier.isAbstract(cls.getModifiers())
+                && !cls.isAnnotationPresent(jakarta.decorator.Decorator.class)) {
             return false;
         }
         if (Throwable.class.isAssignableFrom(cls)) {
