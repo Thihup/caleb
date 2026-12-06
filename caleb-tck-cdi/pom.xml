@@ -1,0 +1,109 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>dev.thihup.caleb</groupId>
+        <artifactId>caleb-parent</artifactId>
+        <version>4.0.0-SNAPSHOT</version>
+    </parent>
+
+    <artifactId>caleb-tck-cdi</artifactId>
+    <name>CalEB CDI-EJB TCK Harness</name>
+    <description>CDI 4.0 TCK enterprise (CDI-EJB integration) verification harness (activated with -Ptck-cdi)</description>
+
+    <properties>
+        <maven.deploy.skip>true</maven.deploy.skip>
+        <cdi.tck.version>4.0.4</cdi.tck.version>
+        <arquillian.version>1.8.0.Final</arquillian.version>
+    </properties>
+
+    <dependencies>
+        <dependency>
+            <groupId>dev.thihup.caleb</groupId>
+            <artifactId>caleb-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>dev.thihup.caleb</groupId>
+            <artifactId>caleb-servlet</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.enterprise</groupId>
+            <artifactId>cdi-tck-web-impl</artifactId>
+            <version>${cdi.tck.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jboss.weld.se</groupId>
+            <artifactId>weld-se-core</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.jboss.arquillian.testng</groupId>
+            <artifactId>arquillian-testng-container</artifactId>
+            <version>${arquillian.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>jakarta.servlet</groupId>
+            <artifactId>jakarta.servlet-api</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <configuration>
+                    <useModulePath>false</useModulePath>
+                    <dependenciesToScan>
+                        <dependency>jakarta.enterprise:cdi-tck-web-impl</dependency>
+                    </dependenciesToScan>
+                    <includes>
+                        <include>org/jboss/cdi/tck/tests/implementation/enterprise/broken/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/enterprise/lifecycle/EnterpriseBeanLifecycleTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/enterprise/remove/EnterpriseBeanRemoveMethodTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/producer/field/definition/broken/enterprise/nonstatic/NonStaticFieldOfSessionBeanTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/producer/field/definition/enterprise/EnterpriseProducerFieldDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/producer/method/broken/enterprise/nonbusiness/ProducerMethodNotBusinessMethodTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/producer/method/definition/enterprise/EnterpriseProducerMethodDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/lookup/injection/enterprise/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/event/observer/inheritance/enterprise/EnterpriseObserverInheritanceTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/event/observer/resolve/enterprise/ResolveEnterpriseEventObserverTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/vetoed/enterprise/EnterpriseVetoedTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/scope/enterprise/EnterpriseScopeDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/stereotype/alternative/enterprise/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/stereotype/interceptor/enterprise/EnterpriseStereotypeInterceptorBindingTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/alternative/enterprise/SessionBeanAlternativeTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/alternative/selection/enterprise/EnterpriseSelectedAlternative01Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/interceptors/definition/enterprise/simpleInterception/SessionBeanInterceptorDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/decorators/invocation/enterprise/EnterpriseDecoratorInvocationTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/context/passivating/broken/**/enterprise/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/context/passivating/enterprise/NonPassivationCapableSessionBeanTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/context/passivating/enterprise/invalid/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/deployment/discovery/enterprise/annotated/EnterpriseDefaultBeanDiscoveryModeTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/extensions/annotated/delivery/ejb/EnterpriseWithAnnotationsTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/disposal/method/definition/broken/enterprise/methodOnSessionBean/DisposalMethodOnSessionBeanTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/inheritance/specialization/enterprise/broken/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/inheritance/specialization/producer/method/enterprise/EnterpriseProducerMethodSpecializationTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/lookup/typesafe/resolution/interceptor/ejb/EnterpriseResolutionByTypeTest.java</include>
+                        <include>org/jboss/cdi/tck/interceptors/tests/contract/lifecycleCallback/bindings/ejb/SessionBeanLifecycleInterceptorDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/context/dependent/ejb/DependentContextEjbTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/decorators/invocation/ejb/EJBDecoratorInvocationTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/bean/broken/restricted/ejb/RestrictedSessionBeanTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/scope/broken/tooManyScopes/ejb/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/initializer/ejb/EjbInitializerMethodTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/inheritance/specialization/simple/broken/extendejb/SpecializingBeanExtendsEnterpriseBeanTest.java</include>
+                    </includes>
+                    <systemPropertyVariables>
+                        <org.jboss.cdi.tck.libraryDirectory>${project.build.directory}/tck-libs</org.jboss.cdi.tck.libraryDirectory>
+                    </systemPropertyVariables>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

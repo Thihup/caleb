@@ -66,11 +66,11 @@ jobs:
             TAG_NAME="v${VERSION}"
           fi
 
-          FILES=(dev.thihup.ejb.spi/target/*.jar dev.thihup.ejb.core/target/*.jar dev.thihup.ejb.servlet/target/*.jar)
+          FILES=(dev.thihup.caleb.spi/target/*.jar dev.thihup.caleb.core/target/*.jar dev.thihup.caleb.servlet/target/*.jar)
           echo "Uploading assets to release ${TAG_NAME}: ${FILES[*]}"
 
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release create "$TAG_NAME" "${FILES[@]}" --title "Jakarta Beans Lite ${VERSION}" --generate-notes
+            gh release create "$TAG_NAME" "${FILES[@]}" --title "CalEB ${VERSION}" --generate-notes
           else
             gh release upload "$TAG_NAME" "${FILES[@]}" --clobber
           fi

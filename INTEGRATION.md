@@ -1,6 +1,6 @@
-# Integrating Jakarta Beans Lite
+# Integrating CalEB
 
-This guide explains how to integrate **Jakarta Beans Lite** (`dev.thihup.ejb`) into:
+This guide explains how to integrate **CalEB** (`dev.thihup.caleb`) into:
 
 1. A **Jakarta Servlet + CDI** web application (Tomcat, Jetty, Undertow, Piranha + Weld, etc.)
 2. A standalone **Weld SE** application or test suite
@@ -13,8 +13,8 @@ This guide explains how to integrate **Jakarta Beans Lite** (`dev.thihup.ejb`) i
 
 - **Java 17+** (Java 21+ for Piranha 25.x)
 - **Jakarta CDI 4.0+** container (validated against **Weld 5.x/6.x** and **Apache OpenWebBeans 4.x**)
-- **Jakarta Enterprise Beans 4.0 API** (`jakarta.ejb:jakarta.ejb-api:4.0.1`, brought in transitively by `dev.thihup.ejb.core`)
-- Optional: **Jakarta Servlet 6.0** container if using `dev.thihup.ejb.servlet`
+- **Jakarta Enterprise Beans 4.0 API** (`jakarta.ejb:jakarta.ejb-api:4.0.1`, brought in transitively by `caleb-core`)
+- Optional: **Jakarta Servlet 6.0** container if using `caleb-servlet`
 
 ---
 
@@ -22,21 +22,21 @@ This guide explains how to integrate **Jakarta Beans Lite** (`dev.thihup.ejb`) i
 
 ### Servlet + CDI Web Application (WAR)
 
-Add `dev.thihup.ejb.core` and `dev.thihup.ejb.servlet` to your `pom.xml`:
+Add `caleb-core` and `caleb-servlet` to your `pom.xml`:
 
 ```xml
 <dependencies>
     <!-- Core CDI Extension & EJB 4.0 Lite runtime -->
     <dependency>
-        <groupId>dev.thihup.ejb</groupId>
-        <artifactId>dev.thihup.ejb.core</artifactId>
+        <groupId>dev.thihup.caleb</groupId>
+        <artifactId>dev.thihup.caleb.core</artifactId>
         <version>4.0.0-SNAPSHOT</version>
     </dependency>
 
     <!-- Optional: bridges HttpServletRequest security & WEB-INF/ejb-jar.xml -->
     <dependency>
-        <groupId>dev.thihup.ejb</groupId>
-        <artifactId>dev.thihup.ejb.servlet</artifactId>
+        <groupId>dev.thihup.caleb</groupId>
+        <artifactId>dev.thihup.caleb.servlet</artifactId>
         <version>4.0.0-SNAPSHOT</version>
     </dependency>
 </dependencies>
@@ -44,13 +44,13 @@ Add `dev.thihup.ejb.core` and `dev.thihup.ejb.servlet` to your `pom.xml`:
 
 ### Standalone CDI SE Application (Weld SE or OpenWebBeans SE)
 
-For non-Servlet environments (CLI tools, microservices, JUnit 5 tests), only `dev.thihup.ejb.core` is required alongside a CDI SE implementation (`weld-se-core` or `openwebbeans-se`):
+For non-Servlet environments (CLI tools, microservices, JUnit 5 tests), only `caleb-core` is required alongside a CDI SE implementation (`weld-se-core` or `openwebbeans-se`):
 
 ```xml
 <dependencies>
     <dependency>
-        <groupId>dev.thihup.ejb</groupId>
-        <artifactId>dev.thihup.ejb.core</artifactId>
+        <groupId>dev.thihup.caleb</groupId>
+        <artifactId>dev.thihup.caleb.core</artifactId>
         <version>4.0.0-SNAPSHOT</version>
     </dependency>
 
@@ -84,7 +84,7 @@ Complete, tested embedded examples are included in `examples/`:
 
 ## 3. CDI Discovery & `beans.xml`
 
-Jakarta Beans Lite registers itself automatically via `META-INF/services/jakarta.enterprise.inject.spi.Extension` (`dev.thihup.ejb.core.cdi.EjbLiteExtension`) and JPMS `provides jakarta.enterprise.inject.spi.Extension`.
+CalEB registers itself automatically via `META-INF/services/jakarta.enterprise.inject.spi.Extension` (`dev.thihup.caleb.core.cdi.EjbLiteExtension`) and JPMS `provides jakarta.enterprise.inject.spi.Extension`.
 
 ### Important `beans.xml` Requirement
 
@@ -121,14 +121,14 @@ try (SeContainer container = SeContainerInitializer.newInstance().initialize()) 
 
 ---
 
-## 4. Servlet Container Integration (`dev.thihup.ejb.servlet`)
+## 4. Servlet Container Integration (`caleb-servlet`)
 
-CDI already manages request, session, and application scopes inside Servlet containers. `dev.thihup.ejb.servlet` provides a minimal `@WebListener` (`ServletEjbBridgeListener`) that automatically bridges only the two Servlet-specific concerns:
+CDI already manages request, session, and application scopes inside Servlet containers. `caleb-servlet` provides a minimal `@WebListener` (`ServletEjbBridgeListener`) that automatically bridges only the two Servlet-specific concerns:
 
 1. **HTTP Security Context:** propagates `HttpServletRequest#getUserPrincipal()` and `HttpServletRequest#isUserInRole(String)` to `SessionContext#getCallerPrincipal()`, `SessionContext#isCallerInRole(String)`, and `@RolesAllowed`/`@DenyAll`/`@PermitAll`/`@RunAs`.
 2. **Deployment Descriptor Discovery:** automatically loads `WEB-INF/ejb-jar.xml` in addition to `META-INF/ejb-jar.xml`.
 
-Because `ServletEjbBridgeListener` is annotated with `@WebListener`, Servlet 6.0 containers discover it automatically when `dev.thihup.ejb.servlet` is in `WEB-INF/lib`. No `web.xml` configuration is required (unless `metadata-complete="true"` is set, in which case declare `<listener><listener-class>dev.thihup.ejb.servlet.ServletEjbBridgeListener</listener-class></listener>`).
+Because `ServletEjbBridgeListener` is annotated with `@WebListener`, Servlet 6.0 containers discover it automatically when `caleb-servlet` is in `WEB-INF/lib`. No `web.xml` configuration is required (unless `metadata-complete="true"` is set, in which case declare `<listener><listener-class>dev.thihup.caleb.servlet.ServletEjbBridgeListener</listener-class></listener>`).
 
 ---
 
@@ -138,12 +138,12 @@ All runtime modules ship with explicit `module-info.java` descriptors and matchi
 
 ```java
 module com.example.myapp {
-    requires dev.thihup.ejb.core;
+    requires dev.thihup.caleb.core;
     // Optional: only if running inside a Servlet container
-    // requires dev.thihup.ejb.servlet;
+    // requires dev.thihup.caleb.servlet;
 
-    // Open your EJB packages to Weld and Jakarta Beans Lite for proxying & injection
-    opens com.example.myapp.ejb to dev.thihup.ejb.core, weld.core.impl;
+    // Open your EJB packages to Weld and CalEB for proxying & injection
+    opens com.example.myapp.ejb to dev.thihup.caleb.core, weld.core.impl;
 }
 ```
 
@@ -166,9 +166,9 @@ Both `@EJB` and `@Inject` can be used to inject EJB views, and JNDI lookups (`ja
 
 ## 7. Customizing Runtime Services via SPI
 
-Jakarta Beans Lite ships with lightweight, self-contained default providers (priority `0`). To integrate with an external JTA transaction manager (e.g., Narayana/Atomikos), a custom security framework, a container JNDI tree, a managed thread pool, or a persistent timer store, implement the corresponding SPI from `dev.thihup.ejb.spi` with a higher `priority()` (e.g., `100`):
+CalEB ships with lightweight, self-contained default providers (priority `0`). To integrate with an external JTA transaction manager (e.g., Narayana/Atomikos), a custom security framework, a container JNDI tree, a managed thread pool, or a persistent timer store, implement the corresponding SPI from `caleb-spi` with a higher `priority()` (e.g., `100`):
 
-| SPI Interface (`dev.thihup.ejb.spi`) | Default Provider (`priority = 0`) | Purpose |
+| SPI Interface (`caleb-spi`) | Default Provider (`priority = 0`) | Purpose |
 | :--- | :--- | :--- |
 | `TransactionProvider` | `LocalTransactionProvider` | Supplies `TransactionManager`, `UserTransaction`, and `TransactionSynchronizationRegistry` for CMT/BMT. |
 | `SecurityContextProvider` | `ThreadLocalSecurityContextProvider` (`ServletSecurityContextProvider` has priority `50`) | Supplies caller `Principal`, role checks, `@RunAs`, and `@Asynchronous` context propagation. |
@@ -179,10 +179,10 @@ Jakarta Beans Lite ships with lightweight, self-contained default providers (pri
 
 ### Registering a Custom SPI Provider
 
-1. **Classpath (`META-INF/services`):** create `META-INF/services/dev.thihup.ejb.spi.<InterfaceName>` containing your implementation class name.
+1. **Classpath (`META-INF/services`):** create `META-INF/services/dev.thihup.caleb.spi.<InterfaceName>` containing your implementation class name.
 2. **JPMS (`module-info.java`):** also declare:
    ```java
-   provides dev.thihup.ejb.spi.TransactionProvider
+   provides dev.thihup.caleb.spi.TransactionProvider
        with com.example.jta.NarayanaTransactionProvider;
    ```
 
@@ -192,10 +192,10 @@ The default `LocalTransactionProvider` implements full local JTA semantics (`Tra
 
 For **JPA / JDBC / XA** workloads:
 - **Option A (Real JTA/XA manager):** provide a `TransactionProvider` backed by a JTA implementation such as Narayana or Atomikos, and configure your JPA provider (`hibernate.transaction.jta.platform` / `JTA` persistence unit) and DataSource to enlist with that same `TransactionManager`.
-- **Option B (Lightweight single-resource JTA with `LocalTransactionProvider`):** enlist your `DataSource` / `EntityManager` via `Transaction#registerSynchronization` and `TransactionSynchronizationRegistry#registerInterposedSynchronization` (see `TckPersistenceManager` and `TckJtaDataSource` in `dev.thihup.ejb.tck` for a complete reference implementation).
+- **Option B (Lightweight single-resource JTA with `LocalTransactionProvider`):** enlist your `DataSource` / `EntityManager` via `Transaction#registerSynchronization` and `TransactionSynchronizationRegistry#registerInterposedSynchronization` (see `TckPersistenceManager` and `TckJtaDataSource` in `caleb-tck` for a complete reference implementation).
 
 ---
 
 ## 8. Specification Compliance
 
-Jakarta Beans Lite targets **Jakarta Enterprise Beans 4.0 Lite** (Chapter 22 of the Jakarta Enterprise Beans 4.0 Core Specification) and has been verified against all **92 official Jakarta Enterprise Beans 4.0 Lite TCK servlet suites (563/563 tests passing)**, plus unit and integration tests executed in both JPMS (`--module-path`) and classpath (`--class-path`) modes.
+CalEB targets **Jakarta Enterprise Beans 4.0 Lite** (Chapter 22 of the Jakarta Enterprise Beans 4.0 Core Specification) and has been verified against all **92 official Jakarta Enterprise Beans 4.0 Lite TCK servlet suites (563/563 tests passing)**, plus unit and integration tests executed in both JPMS (`--module-path`) and classpath (`--class-path`) modes.

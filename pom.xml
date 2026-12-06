@@ -4,14 +4,14 @@
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
 
-    <groupId>dev.thihup.ejb</groupId>
-    <artifactId>jakarta-beans-lite-parent</artifactId>
+    <groupId>dev.thihup.caleb</groupId>
+    <artifactId>caleb-parent</artifactId>
     <version>4.0.0-SNAPSHOT</version>
     <packaging>pom</packaging>
 
-    <name>Jakarta Beans Lite Parent</name>
+    <name>CalEB Parent</name>
     <description>Self-contained, CDI-based Jakarta Enterprise Beans 4.0 Lite implementation for Servlet containers</description>
-    <url>https://github.com/Thihup/jakarta-beans-lite</url>
+    <url>https://github.com/Thihup/caleb</url>
 
     <licenses>
         <license>
@@ -31,17 +31,17 @@
     </developers>
 
     <scm>
-        <connection>scm:git:git://github.com/Thihup/jakarta-beans-lite.git</connection>
-        <developerConnection>scm:git:ssh://github.com:Thihup/jakarta-beans-lite.git</developerConnection>
-        <url>https://github.com/Thihup/jakarta-beans-lite</url>
+        <connection>scm:git:git://github.com/Thihup/caleb.git</connection>
+        <developerConnection>scm:git:ssh://github.com:Thihup/caleb.git</developerConnection>
+        <url>https://github.com/Thihup/caleb</url>
     </scm>
 
     <modules>
-        <module>dev.thihup.ejb.spi</module>
-        <module>dev.thihup.ejb.core</module>
-        <module>dev.thihup.ejb.servlet</module>
-        <module>dev.thihup.ejb.tests</module>
-        <module>dev.thihup.ejb.tests.owb</module>
+        <module>caleb-spi</module>
+        <module>caleb-core</module>
+        <module>caleb-servlet</module>
+        <module>caleb-tests</module>
+        <module>caleb-tests-owb</module>
         <module>examples/tomcat</module>
         <module>examples/jetty</module>
     </modules>
@@ -67,18 +67,18 @@
     <dependencyManagement>
         <dependencies>
             <dependency>
-                <groupId>dev.thihup.ejb</groupId>
-                <artifactId>dev.thihup.ejb.spi</artifactId>
+                <groupId>dev.thihup.caleb</groupId>
+                <artifactId>caleb-spi</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>dev.thihup.ejb</groupId>
-                <artifactId>dev.thihup.ejb.core</artifactId>
+                <groupId>dev.thihup.caleb</groupId>
+                <artifactId>caleb-core</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
-                <groupId>dev.thihup.ejb</groupId>
-                <artifactId>dev.thihup.ejb.servlet</artifactId>
+                <groupId>dev.thihup.caleb</groupId>
+                <artifactId>caleb-servlet</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -235,13 +235,13 @@
                         <waitUntil>published</waitUntil>
                         <skipPublishing>${maven.deploy.skip}</skipPublishing>
                         <excludeArtifacts>
-                            <excludeArtifact>dev.thihup.ejb.tests</excludeArtifact>
-                            <excludeArtifact>dev.thihup.ejb.tests.owb</excludeArtifact>
-                            <excludeArtifact>dev.thihup.ejb.tck</excludeArtifact>
-                            <excludeArtifact>dev.thihup.ejb.tck.cdi</excludeArtifact>
-                            <excludeArtifact>jakarta-beans-lite-example-tomcat</excludeArtifact>
-                            <excludeArtifact>jakarta-beans-lite-example-jetty</excludeArtifact>
-                            <excludeArtifact>jakarta-beans-lite-example-piranha</excludeArtifact>
+                            <excludeArtifact>caleb-tests</excludeArtifact>
+                            <excludeArtifact>caleb-tests-owb</excludeArtifact>
+                            <excludeArtifact>caleb-tck</excludeArtifact>
+                            <excludeArtifact>caleb-tck-cdi</excludeArtifact>
+                            <excludeArtifact>caleb-example-tomcat</excludeArtifact>
+                            <excludeArtifact>caleb-example-jetty</excludeArtifact>
+                            <excludeArtifact>caleb-example-piranha</excludeArtifact>
                         </excludeArtifacts>
                     </configuration>
                 </plugin>
@@ -295,13 +295,13 @@
         <profile>
             <id>tck</id>
             <modules>
-                <module>dev.thihup.ejb.tck</module>
+                <module>caleb-tck</module>
             </modules>
         </profile>
         <profile>
             <id>tck-cdi</id>
             <modules>
-                <module>dev.thihup.ejb.tck.cdi</module>
+                <module>caleb-tck-cdi</module>
             </modules>
         </profile>
         <profile>
@@ -319,7 +319,7 @@
                                 </goals>
                                 <configuration>
                                     <includes>
-                                        <include>dev.thihup.ejb.*</include>
+                                        <include>dev.thihup.caleb.*</include>
                                     </includes>
                                 </configuration>
                             </execution>

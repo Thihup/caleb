@@ -5,14 +5,14 @@
     <modelVersion>4.0.0</modelVersion>
 
     <parent>
-        <groupId>dev.thihup.ejb</groupId>
-        <artifactId>jakarta-beans-lite-parent</artifactId>
+        <groupId>dev.thihup.caleb</groupId>
+        <artifactId>caleb-parent</artifactId>
         <version>4.0.0-SNAPSHOT</version>
         <relativePath>../../pom.xml</relativePath>
     </parent>
 
-    <artifactId>jakarta-beans-lite-example-tomcat</artifactId>
-    <name>Jakarta Beans Lite Example - Apache Tomcat</name>
+    <artifactId>caleb-example-tomcat</artifactId>
+    <name>CalEB Example - Apache Tomcat</name>
 
     <properties>
         <maven.deploy.skip>true</maven.deploy.skip>
@@ -21,12 +21,12 @@
 
     <dependencies>
         <dependency>
-            <groupId>dev.thihup.ejb</groupId>
-            <artifactId>dev.thihup.ejb.core</artifactId>
+            <groupId>dev.thihup.caleb</groupId>
+            <artifactId>caleb-core</artifactId>
         </dependency>
         <dependency>
-            <groupId>dev.thihup.ejb</groupId>
-            <artifactId>dev.thihup.ejb.servlet</artifactId>
+            <groupId>dev.thihup.caleb</groupId>
+            <artifactId>caleb-servlet</artifactId>
         </dependency>
         <dependency>
             <groupId>org.apache.tomcat.embed</groupId>
