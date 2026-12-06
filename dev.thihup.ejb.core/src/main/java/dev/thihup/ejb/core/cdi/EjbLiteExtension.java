@@ -162,6 +162,7 @@ public class EjbLiteExtension implements Extension {
                 && !beanClass.isAnnotationPresent(Stateful.class)
                 && !beanClass.isAnnotationPresent(Singleton.class)
                 && xmlMatches.isEmpty()) {
+            stripEjbInterceptorAnnotationsIfPlainClass(pat, annotatedType, beanClass);
             return;
         }
 
@@ -680,6 +681,31 @@ public class EjbLiteExtension implements Extension {
             }
         }
         return false;
+    }
+
+    /**
+     * EJB-only interceptor classes (referenced via {@code @Interceptors} or {@code ejb-jar.xml},
+     * without {@code @jakarta.interceptor.Interceptor}) are instantiated and invoked directly by
+     * {@code EjbInterceptorChain}. Stripping {@code @AroundInvoke}/{@code @AroundTimeout} from
+     * their CDI {@link AnnotatedType} prevents CDI containers such as OpenWebBeans from trying to
+     * generate self-interceptor proxies for them (which fails if the class declares {@code final} methods).
+     */
+    private static <T> void stripEjbInterceptorAnnotationsIfPlainClass(ProcessAnnotatedType<T> pat,
+                                                                       AnnotatedType<T> annotatedType,
+                                                                       Class<T> beanClass) {
+        if (beanClass.isAnnotationPresent(jakarta.interceptor.Interceptor.class)) {
+            return;
+        }
+        boolean hasAround = annotatedType.getMethods().stream()
+                .anyMatch(m -> m.isAnnotationPresent(AroundInvoke.class)
+                        || m.isAnnotationPresent(AroundTimeout.class));
+        if (!hasAround) {
+            return;
+        }
+        AnnotatedTypeConfigurator<T> configurator = pat.configureAnnotatedType();
+        configurator.methods().forEach(m -> m.remove(
+                a -> a.annotationType() == AroundInvoke.class
+                        || a.annotationType() == AroundTimeout.class));
     }
 
     private static <T> void stripEjbManagedResourceAnnotations(ProcessAnnotatedType<T> pat, AnnotatedType<T> annotatedType) {

@@ -1,5 +1,6 @@
 package dev.thihup.ejb.tck.arquillian;
 
+import dev.thihup.ejb.core.context.EjbInvocationContext;
 import dev.thihup.ejb.spi.NamingProvider;
 import dev.thihup.ejb.spi.TransactionProvider;
 import jakarta.annotation.Priority;
@@ -67,7 +68,7 @@ final class TckPersistenceExtension implements Extension {
         @Override
         public void inject(X instance, CreationalContext<X> ctx) {
             delegate.inject(instance, ctx);
-            persistenceManager.injectPersistence(instance);
+            persistenceManager.injectPersistence(EjbInvocationContext.unwrapProxyInstance(instance));
         }
 
         @Override

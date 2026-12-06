@@ -81,7 +81,7 @@ public final class EjbInvocationContext {
                 Class<?> cls = it.next().getDeclaringClass();
                 String name = cls.getName();
                 if (!sawProxySubclass) {
-                    if (name.contains("$Proxy$_$$_WeldSubclass") || name.contains("$$OwbInterceptProxy")) {
+                    if (name.contains("$Proxy$_$$_WeldSubclass")) {
                         sawProxySubclass = true;
                     }
                     continue;

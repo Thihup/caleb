@@ -126,10 +126,24 @@ public class JakartaBeansLiteContainer implements DeployableContainer<JakartaBea
                 // Best-effort persistence shutdown
             }
         }
+        clearOwbSingletonIfPresent();
         if (previousModuleName == null) {
             System.clearProperty(MODULE_NAME_PROPERTY);
         } else {
             System.setProperty(MODULE_NAME_PROPERTY, previousModuleName);
+        }
+    }
+
+    private static void clearOwbSingletonIfPresent() {
+        ClassLoader cl = Thread.currentThread().getContextClassLoader();
+        if (cl == null) {
+            return;
+        }
+        try {
+            Class<?> finder = Class.forName("org.apache.webbeans.config.WebBeansFinder", false, cl);
+            finder.getMethod("clearInstances", Object.class).invoke(null, cl);
+        } catch (ReflectiveOperationException ignored) {
+            // OpenWebBeans not on classpath
         }
     }
 
