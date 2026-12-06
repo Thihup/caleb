@@ -41,7 +41,7 @@ jobs:
 
       - name: Resolve & Compile TCK Modules
         run: |
-          mvn --no-transfer-progress -Ptck -pl dev.thihup.ejb.tck -am test-compile \
+          mvn --no-transfer-progress -Ptck,tck-cdi -pl dev.thihup.ejb.tck,dev.thihup.ejb.tck.cdi -am test-compile \
             -Daether.connector.basic.threads=2 \
             -Daether.transport.http.retryHandler.count=5 \
             -Daether.transport.http.retryHandler.interval=5000 \
@@ -113,5 +113,38 @@ jobs:
         with:
           name: tck-reports-${{ matrix.name }}
           path: dev.thihup.ejb.tck/target/surefire-reports
+          retention-days: 14
+          if-no-files-found: ignore
+
+  cdi-tck:
+    name: TCK (cdi40-enterprise)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ inputs.java_version || '21' }}
+          cache: 'maven'
+
+      - name: Run CDI 4.0 TCK Enterprise Integration Suite
+        run: |
+          mvn --no-transfer-progress -Ptck-cdi -pl dev.thihup.ejb.tck.cdi -am test \
+            -Daether.connector.basic.threads=2 \
+            -Daether.transport.http.retryHandler.count=5 \
+            -Daether.transport.http.retryHandler.interval=5000 \
+            -Daether.transport.http.retryHandler.intervalMax=30000
+
+      - name: Upload Surefire Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tck-reports-cdi40-enterprise
+          path: dev.thihup.ejb.tck.cdi/target/surefire-reports
           retention-days: 14
           if-no-files-found: ignore

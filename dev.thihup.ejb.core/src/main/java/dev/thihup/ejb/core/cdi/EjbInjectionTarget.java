@@ -139,7 +139,6 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
 
     @Override
     public void inject(X instance, CreationalContext<X> ctx) {
-        delegate.inject(instance, ctx);
         X target = unwrapProxyInstance(instance);
 
         java.util.Map<Class<?>, Object> building = IN_CONSTRUCTION.get();
@@ -199,6 +198,19 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             throw ex;
         } finally {
             dev.thihup.ejb.core.context.EjbInvocationContext.setContainerInjection(prevInjection);
+        }
+
+        // Per CDI 4.0 §5.5.2, @Inject fields and initializer methods run after EE resource/@EJB injection
+        try {
+            delegate.inject(instance, ctx);
+        } catch (RuntimeException | Error ex) {
+            if (registeredHere) {
+                building.remove(targetClass);
+                if (building.isEmpty()) {
+                    IN_CONSTRUCTION.remove();
+                }
+            }
+            throw ex;
         }
     }
 
@@ -574,6 +586,8 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             builtIn = beanManager.getReference(bean, SessionContext.class, beanManager.createCreationalContext(bean));
         } else if (memberType == UserTransaction.class) {
             builtIn = transactionProvider.getUserTransaction();
+        } else if (memberType == jakarta.transaction.TransactionSynchronizationRegistry.class) {
+            builtIn = transactionProvider.getTransactionSynchronizationRegistry();
         } else if (memberType == TimerService.class) {
             EjbBeanDescriptor ownerDescriptor = registry.findByClass(targetClass).orElse(null);
             if (ownerDescriptor != null) {
@@ -691,6 +705,8 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
                     value = beanManager.getReference(bean, SessionContext.class, beanManager.createCreationalContext(bean));
                 } else if (memberType == UserTransaction.class) {
                     value = transactionProvider.getUserTransaction();
+                } else if (memberType == jakarta.transaction.TransactionSynchronizationRegistry.class) {
+                    value = transactionProvider.getTransactionSynchronizationRegistry();
                 } else if (memberType == TimerService.class) {
                     value = resolveTimerServiceForOwner();
                 }
@@ -883,6 +899,8 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             value = beanManager.getReference(bean, SessionContext.class, beanManager.createCreationalContext(bean));
         } else if (memberType == UserTransaction.class) {
             value = transactionProvider.getUserTransaction();
+        } else if (memberType == jakarta.transaction.TransactionSynchronizationRegistry.class) {
+            value = transactionProvider.getTransactionSynchronizationRegistry();
         } else if (memberType == TimerService.class) {
             Bean<?> bean = beanManager.resolve(beanManager.getBeans(TimerService.class));
             value = beanManager.getReference(bean, TimerService.class, beanManager.createCreationalContext(bean));

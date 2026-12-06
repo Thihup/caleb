@@ -532,11 +532,21 @@ public final class EjbInterceptorChain {
                             instance, (Class<Object>) interceptorClass,
                             registry, beanManager, namingProvider, txProvider);
                 }
+                injectCdiMembers(instance, (Class<Object>) interceptorClass, beanManager);
             }
             return instance;
         } catch (Exception ex) {
             throw new EJBException("Failed to instantiate EJB interceptor class " + interceptorClass.getName(), ex);
         }
+    }
+
+    private static <T> void injectCdiMembers(T instance, Class<T> interceptorClass, BeanManager beanManager) {
+        jakarta.enterprise.inject.spi.AnnotatedType<T> annotatedType = beanManager.createAnnotatedType(interceptorClass);
+        jakarta.enterprise.inject.spi.InjectionTarget<T> injectionTarget =
+                beanManager.getInjectionTargetFactory(annotatedType).createInjectionTarget(null);
+        jakarta.enterprise.context.spi.CreationalContext<T> creationalContext =
+                beanManager.createCreationalContext(null);
+        injectionTarget.inject(instance, creationalContext);
     }
 
     private static <T> T resolveSingleBean(BeanManager beanManager, Class<T> type) {

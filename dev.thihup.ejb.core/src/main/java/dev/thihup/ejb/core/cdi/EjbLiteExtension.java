@@ -197,10 +197,12 @@ public class EjbLiteExtension implements Extension {
         } else {
             configurator.add(EJB_MANAGED_LITERAL);
         }
-        if (!hasExplicitQualifier(annotatedType)) {
+        if (!hasExplicitQualifier(annotatedType) && !annotatedType.isAnnotationPresent(Default.class)) {
             configurator.add(Default.Literal.INSTANCE);
         }
-        configurator.add(EjbName.Literal.of(descriptor.ejbName()));
+        if (!specializesSessionBean(annotatedType, beanClass)) {
+            configurator.add(EjbName.Literal.of(descriptor.ejbName()));
+        }
 
         if (!hasExplicitCdiScope(annotatedType)) {
             if (descriptor.type() == SessionBeanType.SINGLETON) {
@@ -290,6 +292,11 @@ public class EjbLiteExtension implements Extension {
             namingProvider.bind("java:comp/EJBContext", sessionContext);
             namingProvider.bind("java:comp/UserTransaction", transactionProvider.getUserTransaction());
             namingProvider.bind("java:comp/TimerService", timerService);
+            jakarta.transaction.TransactionSynchronizationRegistry tsr =
+                    transactionProvider.getTransactionSynchronizationRegistry();
+            if (tsr != null) {
+                namingProvider.bind("java:comp/TransactionSynchronizationRegistry", tsr);
+            }
         } catch (NamingException ex) {
             abd.addDefinitionError(new DeploymentException("Failed to bind EJB context JNDI entries", ex));
         }
@@ -742,7 +749,8 @@ public class EjbLiteExtension implements Extension {
         return type == SessionContext.class
                 || type == EJBContext.class
                 || type == TimerService.class
-                || type == UserTransaction.class;
+                || type == UserTransaction.class
+                || type == jakarta.transaction.TransactionSynchronizationRegistry.class;
     }
 
     private static void validateCdiSessionBeanRules(AnnotatedType<?> annotatedType,
@@ -775,6 +783,57 @@ public class EjbLiteExtension implements Extension {
                                 + " must be @ApplicationScoped or @Dependent scoped");
             }
         }
+        // CDI 4.0 §3.3: A producer field of a session bean must be static
+        for (var field : annotatedType.getFields()) {
+            if (field.isAnnotationPresent(jakarta.enterprise.inject.Produces.class)
+                    && !Modifier.isStatic(field.getJavaMember().getModifiers())) {
+                throw new jakarta.enterprise.inject.spi.DefinitionException(
+                        "Non-static @Produces field " + field.getJavaMember().getName()
+                                + " is not allowed on session bean " + beanClass.getName());
+            }
+        }
+        // CDI 4.0 §3.2.2: A non-static producer method of a session bean must be a business method
+        for (var method : annotatedType.getMethods()) {
+            if (method.isAnnotationPresent(jakarta.enterprise.inject.Produces.class)) {
+                Method javaMethod = method.getJavaMember();
+                if (!Modifier.isStatic(javaMethod.getModifiers())
+                        && !isBusinessMethodOfSessionBean(javaMethod, descriptor)) {
+                    throw new jakarta.enterprise.inject.spi.DefinitionException(
+                            "Non-static @Produces method " + javaMethod.getName()
+                                    + " is not a business method of session bean " + beanClass.getName());
+                }
+            }
+        }
+    }
+
+    private static boolean isBusinessMethodOfSessionBean(Method method, EjbBeanDescriptor descriptor) {
+        if (!descriptor.localInterfaces().isEmpty() && !descriptor.noInterfaceView()) {
+            for (Class<?> iface : descriptor.localInterfaces()) {
+                try {
+                    iface.getMethod(method.getName(), method.getParameterTypes());
+                    return true;
+                } catch (NoSuchMethodException ignored) {
+                    // Try next local business interface
+                }
+            }
+            return false;
+        }
+        int mods = method.getModifiers();
+        return Modifier.isPublic(mods) && !Modifier.isFinal(mods);
+    }
+
+    private static boolean specializesSessionBean(AnnotatedType<?> annotatedType, Class<?> beanClass) {
+        if (!annotatedType.isAnnotationPresent(jakarta.enterprise.inject.Specializes.class)) {
+            return false;
+        }
+        for (Class<?> sup = beanClass.getSuperclass(); sup != null && sup != Object.class; sup = sup.getSuperclass()) {
+            if (sup.isAnnotationPresent(Stateless.class)
+                    || sup.isAnnotationPresent(Stateful.class)
+                    || sup.isAnnotationPresent(Singleton.class)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasExplicitQualifier(AnnotatedType<?> annotatedType) {

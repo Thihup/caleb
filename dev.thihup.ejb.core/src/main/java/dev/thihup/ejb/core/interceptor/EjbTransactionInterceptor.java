@@ -69,6 +69,12 @@ public class EjbTransactionInterceptor implements java.io.Serializable {
             return ctx.proceed();
         }
 
+        if (isDisallowedRemoveOnNormalScopedStateful(descriptor, ctx.getMethod())) {
+            throw new UnsupportedOperationException(
+                    "Cannot directly invoke @Remove method " + ctx.getMethod().getName()
+                            + " on non-@Dependent @Stateful session bean " + descriptor.ejbName());
+        }
+
         TransactionManager tm = transactionProvider.getTransactionManager();
         if (descriptor.transactionManagement() == TransactionManagementType.BEAN) {
             return invokeBmt(ctx, descriptor, target, tm);
@@ -230,6 +236,25 @@ public class EjbTransactionInterceptor implements java.io.Serializable {
                 tm.resume(suspended);
             }
         }
+    }
+
+    private static boolean isDisallowedRemoveOnNormalScopedStateful(
+            EjbBeanDescriptor descriptor, java.lang.reflect.Method method) {
+        if (descriptor.type() != SessionBeanType.STATEFUL || method == null) {
+            return false;
+        }
+        EjbBeanDescriptor.StatefulMetadata stateful = descriptor.statefulMetadata();
+        boolean isRemove = (stateful != null && stateful.findXmlRemoveMethod(method) != null)
+                || method.isAnnotationPresent(jakarta.ejb.Remove.class);
+        if (!isRemove) {
+            return false;
+        }
+        for (java.lang.annotation.Annotation ann : descriptor.beanClass().getAnnotations()) {
+            if (ann.annotationType().isAnnotationPresent(jakarta.enterprise.context.NormalScope.class)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void discardStatelessOnSystemException(EjbBeanDescriptor descriptor) {

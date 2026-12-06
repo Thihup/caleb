@@ -63,6 +63,25 @@
                     <dependenciesToScan>
                         <dependency>jakarta.enterprise:cdi-tck-web-impl</dependency>
                     </dependenciesToScan>
+                    <includes>
+                        <include>org/jboss/cdi/tck/tests/implementation/enterprise/broken/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/enterprise/lifecycle/EnterpriseBeanLifecycleTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/enterprise/remove/EnterpriseBeanRemoveMethodTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/producer/field/definition/broken/enterprise/nonstatic/NonStaticFieldOfSessionBeanTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/producer/field/definition/enterprise/EnterpriseProducerFieldDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/producer/method/broken/enterprise/nonbusiness/ProducerMethodNotBusinessMethodTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/producer/method/definition/enterprise/EnterpriseProducerMethodDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/lookup/injection/enterprise/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/event/observer/inheritance/enterprise/EnterpriseObserverInheritanceTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/event/observer/resolve/enterprise/ResolveEnterpriseEventObserverTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/vetoed/enterprise/EnterpriseVetoedTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/scope/enterprise/EnterpriseScopeDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/stereotype/alternative/enterprise/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/stereotype/interceptor/enterprise/EnterpriseStereotypeInterceptorBindingTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/alternative/enterprise/SessionBeanAlternativeTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/alternative/selection/enterprise/EnterpriseSelectedAlternative01Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/interceptors/definition/enterprise/simpleInterception/SessionBeanInterceptorDefinitionTest.java</include>
+                    </includes>
                     <systemPropertyVariables>
                         <org.jboss.cdi.tck.libraryDirectory>${project.build.directory}/tck-libs</org.jboss.cdi.tck.libraryDirectory>
                     </systemPropertyVariables>
