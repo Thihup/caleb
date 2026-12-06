@@ -140,7 +140,7 @@ public final class EjbInterceptorChain {
             X instance = producer.get();
             produced.set(instance);
             if (ic instanceof ChainedInvocationContext cic) {
-                cic.setTarget(instance);
+                cic.setTarget(dev.thihup.ejb.core.context.EjbInvocationContext.unwrapProxyInstance(instance));
             }
             return null;
         });
@@ -153,7 +153,8 @@ public final class EjbInterceptorChain {
         }
         X instance = produced.get();
         if (instance != null && !createdInterceptors.isEmpty()) {
-            INSTANCE_INTERCEPTORS.computeIfAbsent(instance, k -> new ConcurrentHashMap<>())
+            Object unwrapped = dev.thihup.ejb.core.context.EjbInvocationContext.unwrapProxyInstance(instance);
+            INSTANCE_INTERCEPTORS.computeIfAbsent(unwrapped, k -> new ConcurrentHashMap<>())
                     .putAll(createdInterceptors);
         }
         return instance != null ? instance : producer.get();

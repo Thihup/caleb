@@ -69,6 +69,7 @@ import java.util.Optional;
 public class EjbLiteExtension implements Extension {
 
     private static final Annotation EJB_MANAGED_LITERAL = new EjbManagedLiteral();
+    private static final Annotation CDI_SINGLETON_LITERAL = new CdiSingletonLiteral();
     private static final Map<BeforeBeanDiscovery, EjbLiteExtension> ACTIVE_BY_BBD =
             java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
     private static final ThreadLocal<EjbJarDescriptor> PENDING_EXTRA_DESCRIPTOR = new ThreadLocal<>();
@@ -199,8 +200,13 @@ public class EjbLiteExtension implements Extension {
         configurator.add(EjbName.Literal.of(descriptor.ejbName()));
 
         if (!hasExplicitCdiScope(annotatedType)) {
-            if (descriptor.type() == SessionBeanType.SINGLETON
-                    || (descriptor.type() == SessionBeanType.STATELESS && isNormalScopeProxyable(beanClass))) {
+            if (descriptor.type() == SessionBeanType.SINGLETON) {
+                if (isNormalScopeProxyable(beanClass)) {
+                    configurator.add(ApplicationScoped.Literal.INSTANCE);
+                } else {
+                    configurator.add(CDI_SINGLETON_LITERAL);
+                }
+            } else if (descriptor.type() == SessionBeanType.STATELESS && isNormalScopeProxyable(beanClass)) {
                 configurator.add(ApplicationScoped.Literal.INSTANCE);
             } else {
                 configurator.add(Dependent.Literal.INSTANCE);
@@ -751,6 +757,12 @@ public class EjbLiteExtension implements Extension {
     }
 
     private static final class EjbManagedLiteral extends AnnotationLiteral<EjbManaged> implements EjbManaged {
+        @Serial
+        private static final long serialVersionUID = 1L;
+    }
+
+    private static final class CdiSingletonLiteral extends AnnotationLiteral<jakarta.inject.Singleton>
+            implements jakarta.inject.Singleton {
         @Serial
         private static final long serialVersionUID = 1L;
     }
