@@ -322,7 +322,8 @@ public record EjbJarDescriptor(
             List<InterceptorMethodXml> preDestroyMethods,
             MethodSelector timeoutMethod,
             List<TimerXml> timers,
-            List<DataSourceXml> dataSources
+            List<DataSourceXml> dataSources,
+            AccessTimeoutXml statefulTimeout
     ) {
         public SessionBeanXml(
                 String ejbName,
@@ -332,7 +333,7 @@ public record EjbJarDescriptor(
                 String runAsRole) {
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     List.of(), false, null, List.of(), null, List.of(), List.of(), List.of(), List.of(),
-                    List.of(), List.of(), null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of());
+                    List.of(), List.of(), null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null);
         }
 
         public SessionBeanXml(
@@ -352,7 +353,7 @@ public record EjbJarDescriptor(
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     businessLocal, localBean, startup, dependsOn, concurrencyManagement,
                     asyncMethods, envEntries, ejbLocalRefs, List.of(), List.of(), List.of(),
-                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of());
+                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null);
         }
 
         public SessionBeanXml(
@@ -373,7 +374,7 @@ public record EjbJarDescriptor(
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     businessLocal, localBean, startup, dependsOn, concurrencyManagement,
                     asyncMethods, envEntries, ejbLocalRefs, resourceRefs, List.of(), List.of(),
-                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of());
+                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null);
         }
 
         public SessionBeanXml {

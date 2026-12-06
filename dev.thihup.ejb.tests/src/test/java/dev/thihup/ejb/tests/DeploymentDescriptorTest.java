@@ -16,7 +16,10 @@ import jakarta.annotation.security.PermitAll;
 import jakarta.ejb.EJB;
 import jakarta.ejb.EJBAccessException;
 import jakarta.ejb.EJBTransactionRequiredException;
+import jakarta.ejb.NoSuchEJBException;
 import jakarta.ejb.SessionContext;
+import jakarta.ejb.Stateful;
+import jakarta.ejb.StatefulTimeout;
 import jakarta.ejb.Stateless;
 import jakarta.ejb.TransactionAttribute;
 import jakarta.ejb.TransactionAttributeType;
@@ -35,6 +38,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -311,6 +315,54 @@ class DeploymentDescriptorTest {
             } finally {
                 ThreadLocalSecurityContextProvider.clearIdentity();
             }
+        }
+    }
+
+    @Stateful
+    @StatefulTimeout(value = 10, unit = TimeUnit.MINUTES)
+    public static class XmlStatefulTimeoutBean {
+        public String ping() {
+            return "alive";
+        }
+    }
+
+    @Test
+    void statefulTimeoutConfiguredViaXmlOverridesAnnotation() throws Exception {
+        String xml = """
+                <ejb-jar xmlns="https://jakarta.ee/xml/ns/jakartaee" version="4.0">
+                    <enterprise-beans>
+                        <session>
+                            <ejb-name>XmlStatefulTimeoutBean</ejb-name>
+                            <ejb-class>%s</ejb-class>
+                            <session-type>Stateful</session-type>
+                            <stateful-timeout>
+                                <timeout>40</timeout>
+                                <unit>Milliseconds</unit>
+                            </stateful-timeout>
+                        </session>
+                        <session>
+                            <ejb-name>DefaultMinutesBean</ejb-name>
+                            <session-type>Stateful</session-type>
+                            <stateful-timeout>
+                                <timeout>2</timeout>
+                            </stateful-timeout>
+                        </session>
+                    </enterprise-beans>
+                </ejb-jar>
+                """.formatted(XmlStatefulTimeoutBean.class.getName());
+
+        EjbJarDescriptor descriptor = EjbJarXmlParser.parse(
+                new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8)));
+
+        EjbJarDescriptor.SessionBeanXml defaultMinutes = descriptor.findSessionBean("DefaultMinutesBean", null).orElseThrow();
+        assertEquals(2L, defaultMinutes.statefulTimeout().timeout());
+        assertEquals(TimeUnit.MINUTES, defaultMinutes.statefulTimeout().unit());
+
+        try (SeContainer container = newContainer(descriptor, XmlStatefulTimeoutBean.class)) {
+            XmlStatefulTimeoutBean bean = container.select(XmlStatefulTimeoutBean.class).get();
+            assertEquals("alive", bean.ping());
+            Thread.sleep(90L);
+            assertThrows(NoSuchEJBException.class, bean::ping);
         }
     }
 }

@@ -236,6 +236,12 @@ public final class EjbJarXmlParser {
             accessTimeout = parseAccessTimeout(atEls.get(0));
         }
 
+        EjbJarDescriptor.AccessTimeoutXml statefulTimeout = null;
+        List<Element> stEls = childElements(sessionEl, "stateful-timeout");
+        if (!stEls.isEmpty()) {
+            statefulTimeout = parseTimeout(stEls.get(0), java.util.concurrent.TimeUnit.MINUTES);
+        }
+
         List<EjbJarDescriptor.ConcurrentMethodXml> concurrentMethods = new ArrayList<>();
         for (Element cmEl : childElements(sessionEl, "concurrent-method")) {
             List<Element> methods = childElements(cmEl, "method");
@@ -300,7 +306,8 @@ public final class EjbJarXmlParser {
                 preDestroyMethods,
                 timeoutMethod,
                 timers,
-                dataSources
+                dataSources,
+                statefulTimeout
         );
     }
 
@@ -369,13 +376,17 @@ public final class EjbJarXmlParser {
     }
 
     private static EjbJarDescriptor.AccessTimeoutXml parseAccessTimeout(Element atEl) {
+        return parseTimeout(atEl, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    private static EjbJarDescriptor.AccessTimeoutXml parseTimeout(Element atEl, java.util.concurrent.TimeUnit defaultUnit) {
         String timeoutRaw = childText(atEl, "timeout");
         if (timeoutRaw == null) {
             return null;
         }
         long timeout = Long.parseLong(timeoutRaw);
         String unitRaw = childText(atEl, "unit");
-        java.util.concurrent.TimeUnit unit = java.util.concurrent.TimeUnit.MILLISECONDS;
+        java.util.concurrent.TimeUnit unit = defaultUnit;
         if (unitRaw != null) {
             unit = switch (unitRaw.toLowerCase(Locale.ROOT)) {
                 case "days" -> java.util.concurrent.TimeUnit.DAYS;
@@ -385,7 +396,7 @@ public final class EjbJarXmlParser {
                 case "milliseconds" -> java.util.concurrent.TimeUnit.MILLISECONDS;
                 case "microseconds" -> java.util.concurrent.TimeUnit.MICROSECONDS;
                 case "nanoseconds" -> java.util.concurrent.TimeUnit.NANOSECONDS;
-                default -> java.util.concurrent.TimeUnit.MILLISECONDS;
+                default -> defaultUnit;
             };
         }
         return new EjbJarDescriptor.AccessTimeoutXml(timeout, unit);

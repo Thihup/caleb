@@ -458,6 +458,16 @@ public final class EjbMetadataScanner {
                 timeoutNanos = stTimeout.unit().toNanos(value);
             }
         }
+        if (sessionXml != null && sessionXml.statefulTimeout() != null) {
+            long value = sessionXml.statefulTimeout().timeout();
+            if (value < 0) {
+                timeoutNanos = -1L;
+            } else if (value == 0) {
+                timeoutNanos = 0L;
+            } else {
+                timeoutNanos = sessionXml.statefulTimeout().unit().toNanos(value);
+            }
+        }
 
         List<Method> prePassivate = findAnnotatedMethods(beanClass, PrePassivate.class);
         List<Method> postActivate = findAnnotatedMethods(beanClass, PostActivate.class);
