@@ -24,8 +24,32 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  prepare:
+    name: Prepare TCK Dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ inputs.java_version || '21' }}
+          cache: 'maven'
+
+      - name: Resolve & Compile TCK Modules
+        run: |
+          mvn --no-transfer-progress -Ptck -pl dev.thihup.ejb.tck -am test-compile \
+            -Daether.connector.basic.threads=2 \
+            -Daether.transport.http.retryHandler.count=5 \
+            -Daether.transport.http.retryHandler.interval=5000 \
+            -Daether.transport.http.retryHandler.intervalMax=30000
+
   tck:
     name: TCK (${{ matrix.name }})
+    needs: prepare
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -78,7 +102,11 @@ jobs:
           PATTERN="$(echo "$TEST_PATTERN" | tr -d ' \n')"
           mvn --no-transfer-progress -Ptck -pl dev.thihup.ejb.tck -am test \
             "-Dtest=${PATTERN}" \
-            "-Dsurefire.failIfNoSpecifiedTests=false"
+            "-Dsurefire.failIfNoSpecifiedTests=false" \
+            -Daether.connector.basic.threads=2 \
+            -Daether.transport.http.retryHandler.count=5 \
+            -Daether.transport.http.retryHandler.interval=5000 \
+            -Daether.transport.http.retryHandler.intervalMax=30000
 
       - name: Upload Surefire Reports
         if: always()
