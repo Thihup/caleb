@@ -519,15 +519,15 @@ public class TimerManager {
                     "Exception during timeout callback for bean " + descriptor.ejbName(), cause);
             if (startedCmtTx) {
                 safeRollback(tm);
-                return false;
+                return true;
             }
             if (isBmt) {
                 if (tm != null) {
                     safeRollback(tm);
                 }
-                return false;
+                return true;
             }
-            return false;
+            return !descriptor.isApplicationException(cause);
         } finally {
             if (pushedFrame) {
                 EjbInvocationContext.pop();
