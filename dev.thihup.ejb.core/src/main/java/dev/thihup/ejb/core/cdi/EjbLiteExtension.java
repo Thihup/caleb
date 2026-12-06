@@ -175,6 +175,7 @@ public class EjbLiteExtension implements Extension {
         }
 
         EjbBeanDescriptor descriptor = maybeDescriptor.get();
+        validateCdiSessionBeanRules(annotatedType, beanClass, descriptor);
         registry.register(descriptor);
         for (int i = 1; i < xmlMatches.size(); i++) {
             EjbMetadataScanner.scan(beanClass, ejbJarDescriptor, xmlMatches.get(i))
@@ -196,7 +197,9 @@ public class EjbLiteExtension implements Extension {
         } else {
             configurator.add(EJB_MANAGED_LITERAL);
         }
-        configurator.add(Default.Literal.INSTANCE);
+        if (!hasExplicitQualifier(annotatedType)) {
+            configurator.add(Default.Literal.INSTANCE);
+        }
         configurator.add(EjbName.Literal.of(descriptor.ejbName()));
 
         if (!hasExplicitCdiScope(annotatedType)) {
@@ -740,6 +743,52 @@ public class EjbLiteExtension implements Extension {
                 || type == EJBContext.class
                 || type == TimerService.class
                 || type == UserTransaction.class;
+    }
+
+    private static void validateCdiSessionBeanRules(AnnotatedType<?> annotatedType,
+                                                    Class<?> beanClass,
+                                                    EjbBeanDescriptor descriptor) {
+        if (annotatedType.isAnnotationPresent(jakarta.decorator.Decorator.class)
+                || annotatedType.isAnnotationPresent(jakarta.interceptor.Interceptor.class)) {
+            throw new jakarta.enterprise.inject.spi.DefinitionException(
+                    "Session bean " + beanClass.getName() + " must not be annotated @Decorator or @Interceptor");
+        }
+        if ((descriptor.type() == SessionBeanType.STATELESS || descriptor.type() == SessionBeanType.SINGLETON)
+                && beanClass.getTypeParameters().length > 0) {
+            throw new jakarta.enterprise.inject.spi.DefinitionException(
+                    descriptor.type() + " session bean " + beanClass.getName() + " must not declare type parameters");
+        }
+        if (descriptor.type() == SessionBeanType.STATELESS) {
+            if (annotatedType.isAnnotationPresent(ApplicationScoped.class)
+                    || annotatedType.isAnnotationPresent(RequestScoped.class)
+                    || annotatedType.isAnnotationPresent(SessionScoped.class)
+                    || annotatedType.isAnnotationPresent(ConversationScoped.class)) {
+                throw new jakarta.enterprise.inject.spi.DefinitionException(
+                        "@Stateless session bean " + beanClass.getName() + " must be @Dependent scoped");
+            }
+        } else if (descriptor.type() == SessionBeanType.SINGLETON) {
+            if (annotatedType.isAnnotationPresent(RequestScoped.class)
+                    || annotatedType.isAnnotationPresent(SessionScoped.class)
+                    || annotatedType.isAnnotationPresent(ConversationScoped.class)) {
+                throw new jakarta.enterprise.inject.spi.DefinitionException(
+                        "@Singleton session bean " + beanClass.getName()
+                                + " must be @ApplicationScoped or @Dependent scoped");
+            }
+        }
+    }
+
+    private static boolean hasExplicitQualifier(AnnotatedType<?> annotatedType) {
+        for (Annotation ann : annotatedType.getAnnotations()) {
+            Class<? extends Annotation> type = ann.annotationType();
+            if (type.isAnnotationPresent(jakarta.inject.Qualifier.class)
+                    && type != jakarta.inject.Named.class
+                    && type != jakarta.enterprise.inject.Any.class
+                    && type != Default.class
+                    && type != EjbName.class) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean hasExplicitCdiScope(AnnotatedType<?> annotatedType) {

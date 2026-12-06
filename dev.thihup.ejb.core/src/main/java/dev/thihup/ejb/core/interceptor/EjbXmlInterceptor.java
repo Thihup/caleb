@@ -21,10 +21,13 @@ import java.util.List;
 @EjbManaged
 @Interceptor
 @Priority(Interceptor.Priority.PLATFORM_BEFORE + 215)
-public class EjbXmlInterceptor {
+@SuppressWarnings("serial")
+public class EjbXmlInterceptor implements java.io.Serializable {
+
+    private static final long serialVersionUID = 1L;
 
     private final EjbRegistry registry;
-    private final EjbJarDescriptor xmlDescriptor;
+    private final transient EjbJarDescriptor xmlDescriptor;
     private final BeanManager beanManager;
 
     @Inject

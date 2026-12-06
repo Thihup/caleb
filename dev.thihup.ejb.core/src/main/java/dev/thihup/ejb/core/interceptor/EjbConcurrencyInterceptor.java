@@ -29,7 +29,10 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 @EjbManaged
 @Interceptor
 @Priority(Interceptor.Priority.PLATFORM_BEFORE + 200)
-public class EjbConcurrencyInterceptor {
+@SuppressWarnings("serial")
+public class EjbConcurrencyInterceptor implements java.io.Serializable {
+
+    private static final long serialVersionUID = 1L;
 
     private final EjbRegistry registry;
 

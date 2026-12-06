@@ -19,7 +19,10 @@ import jakarta.interceptor.InvocationContext;
 @EjbManaged
 @Interceptor
 @Priority(Interceptor.Priority.PLATFORM_BEFORE + 195)
-public class EjbSecurityInterceptor {
+@SuppressWarnings("serial")
+public class EjbSecurityInterceptor implements java.io.Serializable {
+
+    private static final long serialVersionUID = 1L;
 
     private final EjbRegistry registry;
     private final SecurityContextProvider securityContextProvider;

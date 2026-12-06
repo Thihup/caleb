@@ -238,6 +238,7 @@
                             <excludeArtifact>dev.thihup.ejb.tests</excludeArtifact>
                             <excludeArtifact>dev.thihup.ejb.tests.owb</excludeArtifact>
                             <excludeArtifact>dev.thihup.ejb.tck</excludeArtifact>
+                            <excludeArtifact>dev.thihup.ejb.tck.cdi</excludeArtifact>
                             <excludeArtifact>jakarta-beans-lite-example-tomcat</excludeArtifact>
                             <excludeArtifact>jakarta-beans-lite-example-jetty</excludeArtifact>
                             <excludeArtifact>jakarta-beans-lite-example-piranha</excludeArtifact>
@@ -295,6 +296,12 @@
             <id>tck</id>
             <modules>
                 <module>dev.thihup.ejb.tck</module>
+            </modules>
+        </profile>
+        <profile>
+            <id>tck-cdi</id>
+            <modules>
+                <module>dev.thihup.ejb.tck.cdi</module>
             </modules>
         </profile>
         <profile>

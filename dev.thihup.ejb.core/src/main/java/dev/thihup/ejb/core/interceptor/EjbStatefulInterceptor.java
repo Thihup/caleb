@@ -35,7 +35,10 @@ import java.util.concurrent.locks.ReentrantLock;
 @EjbManaged
 @Interceptor
 @Priority(Interceptor.Priority.PLATFORM_BEFORE + 210)
-public class EjbStatefulInterceptor {
+@SuppressWarnings("serial")
+public class EjbStatefulInterceptor implements java.io.Serializable {
+
+    private static final long serialVersionUID = 1L;
 
     private final EjbRegistry registry;
     private final StatefulInstanceManager statefulManager;

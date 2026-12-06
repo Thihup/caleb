@@ -34,7 +34,10 @@ import jakarta.transaction.TransactionManager;
 @EjbManaged
 @Interceptor
 @Priority(Interceptor.Priority.PLATFORM_BEFORE + 205)
-public class EjbTransactionInterceptor {
+@SuppressWarnings("serial")
+public class EjbTransactionInterceptor implements java.io.Serializable {
+
+    private static final long serialVersionUID = 1L;
 
     private final EjbRegistry registry;
     private final TransactionProvider transactionProvider;

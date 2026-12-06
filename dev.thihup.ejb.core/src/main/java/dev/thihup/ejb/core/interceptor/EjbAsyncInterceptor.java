@@ -31,7 +31,10 @@ import java.util.function.Supplier;
 @EjbManaged
 @Interceptor
 @Priority(Interceptor.Priority.PLATFORM_BEFORE + 190)
-public class EjbAsyncInterceptor {
+@SuppressWarnings("serial")
+public class EjbAsyncInterceptor implements java.io.Serializable {
+
+    private static final long serialVersionUID = 1L;
 
     private final EjbRegistry registry;
     private final AsyncExecutorProvider asyncExecutorProvider;
