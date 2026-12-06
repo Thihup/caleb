@@ -177,6 +177,15 @@ public final class EjbJarXmlParser {
             }
         }
 
+        java.util.Map<String, String> securityRoleRefs = new java.util.LinkedHashMap<>();
+        for (Element roleRefEl : childElements(sessionEl, "security-role-ref")) {
+            String roleName = childText(roleRefEl, "role-name");
+            String roleLink = childText(roleRefEl, "role-link");
+            if (roleName != null && !roleName.isBlank()) {
+                securityRoleRefs.put(roleName, (roleLink != null && !roleLink.isBlank()) ? roleLink : roleName);
+            }
+        }
+
         List<String> businessLocal = new ArrayList<>();
         for (Element blEl : childElements(sessionEl, "business-local")) {
             String iface = trimmedText(blEl);
@@ -307,7 +316,8 @@ public final class EjbJarXmlParser {
                 timeoutMethod,
                 timers,
                 dataSources,
-                statefulTimeout
+                statefulTimeout,
+                securityRoleRefs
         );
     }
 

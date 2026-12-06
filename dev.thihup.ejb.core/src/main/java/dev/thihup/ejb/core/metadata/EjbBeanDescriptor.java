@@ -100,10 +100,31 @@ public record EjbBeanDescriptor(
             Set<String> declaredRoles,
             String runAsRole,
             List<EjbJarDescriptor.MethodPermissionXml> xmlPermissions,
-            List<EjbJarDescriptor.ExcludeListMethodXml> xmlExcluded
+            List<EjbJarDescriptor.ExcludeListMethodXml> xmlExcluded,
+            java.util.Map<String, String> securityRoleRefs
     ) {
+        public SecurityMetadata(
+                SecurityPolicy classPolicy,
+                Set<String> declaredRoles,
+                String runAsRole,
+                List<EjbJarDescriptor.MethodPermissionXml> xmlPermissions,
+                List<EjbJarDescriptor.ExcludeListMethodXml> xmlExcluded) {
+            this(classPolicy, declaredRoles, runAsRole, xmlPermissions, xmlExcluded, java.util.Map.of());
+        }
+
+        public SecurityMetadata {
+            securityRoleRefs = securityRoleRefs == null ? java.util.Map.of() : java.util.Map.copyOf(securityRoleRefs);
+        }
+
+        public String resolveRoleLink(String roleName) {
+            if (roleName == null) {
+                return null;
+            }
+            return securityRoleRefs.getOrDefault(roleName, roleName);
+        }
+
         public static final SecurityMetadata DEFAULT = new SecurityMetadata(
-                SecurityPolicy.PERMIT_ALL, Set.of(), null, List.of(), List.of()
+                SecurityPolicy.PERMIT_ALL, Set.of(), null, List.of(), List.of(), java.util.Map.of()
         );
     }
 
@@ -327,6 +348,20 @@ public record EjbBeanDescriptor(
             RolesAllowed rolesAllowed = method.getAnnotation(RolesAllowed.class);
             if (rolesAllowed != null) {
                 return SecurityPolicy.rolesAllowed(Set.of(rolesAllowed.value()));
+            }
+            // EJB 4.0 Spec 12.3.2.1: inherited un-overridden method uses its declaring superclass's class-level policy
+            Class<?> declaring = method.getDeclaringClass();
+            if (declaring != null && declaring != beanClass) {
+                if (declaring.isAnnotationPresent(DenyAll.class)) {
+                    return SecurityPolicy.DENY_ALL;
+                }
+                if (declaring.isAnnotationPresent(PermitAll.class)) {
+                    return SecurityPolicy.PERMIT_ALL;
+                }
+                RolesAllowed superRoles = declaring.getAnnotation(RolesAllowed.class);
+                if (superRoles != null) {
+                    return SecurityPolicy.rolesAllowed(Set.of(superRoles.value()));
+                }
             }
         }
         return sec.classPolicy() != null ? sec.classPolicy() : SecurityPolicy.PERMIT_ALL;

@@ -81,7 +81,12 @@ public class EjbSessionContext implements SessionContext {
 
     @Override
     public boolean isCallerInRole(String roleName) throws IllegalStateException {
-        return securityContextProvider.isCallerInRole(roleName);
+        String effectiveRole = roleName;
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame != null && frame.descriptor().securityMetadata() != null) {
+            effectiveRole = frame.descriptor().securityMetadata().resolveRoleLink(roleName);
+        }
+        return securityContextProvider.isCallerInRole(effectiveRole);
     }
 
     @Override

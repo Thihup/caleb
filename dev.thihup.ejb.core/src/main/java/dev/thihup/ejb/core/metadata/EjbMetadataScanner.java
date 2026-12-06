@@ -249,7 +249,8 @@ public final class EjbMetadataScanner {
                 Set.copyOf(declaredRoles),
                 runAsRole,
                 xmlDescriptor.methodPermissionsFor(ejbName),
-                xmlDescriptor.excludeListFor(ejbName)
+                xmlDescriptor.excludeListFor(ejbName),
+                sessionXml != null ? sessionXml.securityRoleRefs() : java.util.Map.of()
         );
     }
 

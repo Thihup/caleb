@@ -6,6 +6,7 @@ import dev.thihup.ejb.core.descriptor.EjbJarDescriptor;
 import dev.thihup.ejb.core.interceptor.EjbInterceptorChain;
 import dev.thihup.ejb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.ejb.core.metadata.SessionBeanType;
+import dev.thihup.ejb.spi.SecurityContextProvider;
 import dev.thihup.ejb.spi.TimerStoreProvider;
 import dev.thihup.ejb.spi.TransactionProvider;
 import jakarta.enterprise.context.control.RequestContextController;
@@ -57,6 +58,7 @@ public class TimerManager {
 
     private final TimerStoreProvider timerStoreProvider;
     private final TransactionProvider transactionProvider;
+    private final SecurityContextProvider securityContextProvider;
     private final BeanManager beanManager;
     private final EjbRegistry registry;
     private final EjbJarDescriptor xmlDescriptor;
@@ -65,6 +67,7 @@ public class TimerManager {
     protected TimerManager() {
         this.timerStoreProvider = null;
         this.transactionProvider = null;
+        this.securityContextProvider = null;
         this.beanManager = null;
         this.registry = null;
         this.xmlDescriptor = EjbJarDescriptor.EMPTY;
@@ -74,7 +77,7 @@ public class TimerManager {
                         TransactionProvider transactionProvider,
                         BeanManager beanManager,
                         EjbRegistry registry) {
-        this(timerStoreProvider, transactionProvider, beanManager, registry, EjbJarDescriptor.EMPTY);
+        this(timerStoreProvider, transactionProvider, null, beanManager, registry, EjbJarDescriptor.EMPTY);
     }
 
     public TimerManager(TimerStoreProvider timerStoreProvider,
@@ -82,8 +85,18 @@ public class TimerManager {
                         BeanManager beanManager,
                         EjbRegistry registry,
                         EjbJarDescriptor xmlDescriptor) {
+        this(timerStoreProvider, transactionProvider, null, beanManager, registry, xmlDescriptor);
+    }
+
+    public TimerManager(TimerStoreProvider timerStoreProvider,
+                        TransactionProvider transactionProvider,
+                        SecurityContextProvider securityContextProvider,
+                        BeanManager beanManager,
+                        EjbRegistry registry,
+                        EjbJarDescriptor xmlDescriptor) {
         this.timerStoreProvider = Objects.requireNonNull(timerStoreProvider, "TimerStoreProvider must not be null");
         this.transactionProvider = Objects.requireNonNull(transactionProvider, "TransactionProvider must not be null");
+        this.securityContextProvider = securityContextProvider;
         this.beanManager = Objects.requireNonNull(beanManager, "BeanManager must not be null");
         this.registry = Objects.requireNonNull(registry, "EjbRegistry must not be null");
         this.xmlDescriptor = xmlDescriptor != null ? xmlDescriptor : EjbJarDescriptor.EMPTY;
@@ -450,6 +463,7 @@ public class TimerManager {
         boolean isBmt = descriptor.transactionManagement() == TransactionManagementType.BEAN;
         boolean startedCmtTx = false;
         boolean pushedFrame = false;
+        AutoCloseable runAsHandle = null;
         try {
             bean = beanManager.resolve(beanManager.getBeans(
                     descriptor.beanClass(), dev.thihup.ejb.core.cdi.EjbName.Literal.of(descriptor.ejbName())));
@@ -481,6 +495,12 @@ public class TimerManager {
                     true
             ));
             pushedFrame = true;
+
+            EjbBeanDescriptor.SecurityMetadata sec = descriptor.securityMetadata();
+            String runAsRole = sec != null ? sec.runAsRole() : null;
+            if (securityContextProvider != null && runAsRole != null && !runAsRole.isBlank()) {
+                runAsHandle = securityContextProvider.pushRunAs(runAsRole);
+            }
 
             method.setAccessible(true);
             EjbInterceptorChain.invokeTimeoutWithAroundTimeout(
@@ -537,6 +557,13 @@ public class TimerManager {
             }
             return !descriptor.isApplicationException(cause);
         } finally {
+            if (runAsHandle != null) {
+                try {
+                    runAsHandle.close();
+                } catch (Exception ignored) {
+                    // Best-effort cleanup
+                }
+            }
             if (pushedFrame) {
                 EjbInvocationContext.pop();
             }

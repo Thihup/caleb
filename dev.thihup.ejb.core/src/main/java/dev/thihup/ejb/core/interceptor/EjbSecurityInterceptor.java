@@ -40,7 +40,10 @@ public class EjbSecurityInterceptor implements java.io.Serializable {
             return ctx.proceed();
         }
         Class<?> targetClass = resolveBeanClass(ctx.getTarget().getClass());
-        EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
+        EjbBeanDescriptor invokedDesc = dev.thihup.ejb.core.context.EjbInvocationContext.currentInvokedDescriptor();
+        EjbBeanDescriptor descriptor = (invokedDesc != null && invokedDesc.beanClass().equals(targetClass))
+                ? invokedDesc
+                : registry.findForInstance(ctx.getTarget(), targetClass).orElse(null);
         if (descriptor == null) {
             return ctx.proceed();
         }
@@ -83,14 +86,6 @@ public class EjbSecurityInterceptor implements java.io.Serializable {
     }
 
     private static Class<?> resolveBeanClass(Class<?> candidate) {
-        Class<?> current = candidate;
-        while (current != null && current.getName().contains("$")) {
-            Class<?> superclass = current.getSuperclass();
-            if (superclass == null || superclass == Object.class) {
-                break;
-            }
-            current = superclass;
-        }
-        return current;
+        return dev.thihup.ejb.core.context.EjbInvocationContext.resolveBeanClass(candidate);
     }
 }

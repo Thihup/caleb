@@ -323,7 +323,8 @@ public record EjbJarDescriptor(
             MethodSelector timeoutMethod,
             List<TimerXml> timers,
             List<DataSourceXml> dataSources,
-            AccessTimeoutXml statefulTimeout
+            AccessTimeoutXml statefulTimeout,
+            java.util.Map<String, String> securityRoleRefs
     ) {
         public SessionBeanXml(
                 String ejbName,
@@ -333,7 +334,7 @@ public record EjbJarDescriptor(
                 String runAsRole) {
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     List.of(), false, null, List.of(), null, List.of(), List.of(), List.of(), List.of(),
-                    List.of(), List.of(), null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null);
+                    List.of(), List.of(), null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null, java.util.Map.of());
         }
 
         public SessionBeanXml(
@@ -353,7 +354,7 @@ public record EjbJarDescriptor(
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     businessLocal, localBean, startup, dependsOn, concurrencyManagement,
                     asyncMethods, envEntries, ejbLocalRefs, List.of(), List.of(), List.of(),
-                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null);
+                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null, java.util.Map.of());
         }
 
         public SessionBeanXml(
@@ -374,7 +375,7 @@ public record EjbJarDescriptor(
             this(ejbName, ejbClass, sessionType, transactionManagement, runAsRole,
                     businessLocal, localBean, startup, dependsOn, concurrencyManagement,
                     asyncMethods, envEntries, ejbLocalRefs, resourceRefs, List.of(), List.of(),
-                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null);
+                    null, null, null, null, List.of(), List.of(), List.of(), null, List.of(), List.of(), null, java.util.Map.of());
         }
 
         public SessionBeanXml {
@@ -391,6 +392,7 @@ public record EjbJarDescriptor(
             preDestroyMethods = preDestroyMethods == null ? List.of() : List.copyOf(preDestroyMethods);
             timers = timers == null ? List.of() : List.copyOf(timers);
             dataSources = dataSources == null ? List.of() : List.copyOf(dataSources);
+            securityRoleRefs = securityRoleRefs == null ? java.util.Map.of() : java.util.Map.copyOf(securityRoleRefs);
         }
     }
 

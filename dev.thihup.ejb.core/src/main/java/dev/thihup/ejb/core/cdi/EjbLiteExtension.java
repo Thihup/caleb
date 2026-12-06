@@ -272,7 +272,7 @@ public class EjbLiteExtension implements Extension {
                 .createWith(ctx -> ejbJarDescriptor);
 
         this.timerManager = new TimerManager(
-                timerStoreProvider, transactionProvider, beanManager, registry, ejbJarDescriptor);
+                timerStoreProvider, transactionProvider, securityContextProvider, beanManager, registry, ejbJarDescriptor);
         abd.addBean()
                 .beanClass(TimerManager.class)
                 .types(TimerManager.class, Object.class)
