@@ -163,6 +163,18 @@ public class EjbLiteExtension implements Extension {
                 && !beanClass.isAnnotationPresent(Stateful.class)
                 && !beanClass.isAnnotationPresent(Singleton.class)
                 && xmlMatches.isEmpty()) {
+            // CDI 4.0 §3.1.4: A managed bean with @Specializes must not directly extend a session bean
+            if (annotatedType.isAnnotationPresent(jakarta.enterprise.inject.Specializes.class)) {
+                Class<?> superClass = beanClass.getSuperclass();
+                if (superClass != null
+                        && (superClass.isAnnotationPresent(Stateless.class)
+                        || superClass.isAnnotationPresent(Stateful.class)
+                        || superClass.isAnnotationPresent(Singleton.class))) {
+                    throw new jakarta.enterprise.inject.spi.DefinitionException(
+                            "Managed bean " + beanClass.getName()
+                                    + " with @Specializes must not extend session bean " + superClass.getName());
+                }
+            }
             stripEjbInterceptorAnnotationsIfPlainClass(pat, annotatedType, beanClass);
             return;
         }

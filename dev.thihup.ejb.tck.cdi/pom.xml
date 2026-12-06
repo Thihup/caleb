@@ -91,6 +91,13 @@
                         <include>org/jboss/cdi/tck/tests/inheritance/specialization/enterprise/broken/**/*Test.java</include>
                         <include>org/jboss/cdi/tck/tests/inheritance/specialization/producer/method/enterprise/EnterpriseProducerMethodSpecializationTest.java</include>
                         <include>org/jboss/cdi/tck/tests/lookup/typesafe/resolution/interceptor/ejb/EnterpriseResolutionByTypeTest.java</include>
+                        <include>org/jboss/cdi/tck/interceptors/tests/contract/lifecycleCallback/bindings/ejb/SessionBeanLifecycleInterceptorDefinitionTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/context/dependent/ejb/DependentContextEjbTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/decorators/invocation/ejb/EJBDecoratorInvocationTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/bean/broken/restricted/ejb/RestrictedSessionBeanTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/definition/scope/broken/tooManyScopes/ejb/**/*Test.java</include>
+                        <include>org/jboss/cdi/tck/tests/implementation/initializer/ejb/EjbInitializerMethodTest.java</include>
+                        <include>org/jboss/cdi/tck/tests/inheritance/specialization/simple/broken/extendejb/SpecializingBeanExtendsEnterpriseBeanTest.java</include>
                     </includes>
                     <systemPropertyVariables>
                         <org.jboss.cdi.tck.libraryDirectory>${project.build.directory}/tck-libs</org.jboss.cdi.tck.libraryDirectory>
