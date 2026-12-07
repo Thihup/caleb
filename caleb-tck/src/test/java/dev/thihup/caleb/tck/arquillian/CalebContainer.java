@@ -8,6 +8,7 @@ import dev.thihup.caleb.core.interceptor.EjbAsyncInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbConcurrencyInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbSecurityInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbStatefulInterceptor;
+import dev.thihup.caleb.core.interceptor.EjbStatelessPoolInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbTransactionInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbXmlInterceptor;
 import dev.thihup.caleb.spi.NamingProvider;
@@ -149,6 +150,7 @@ public class CalebContainer implements DeployableContainer<CalebConfiguration> {
 
     private static void addCoreInterceptors(Set<Class<?>> beanClasses) {
         beanClasses.add(EjbAsyncInterceptor.class);
+        beanClasses.add(EjbStatelessPoolInterceptor.class);
         beanClasses.add(EjbSecurityInterceptor.class);
         beanClasses.add(EjbConcurrencyInterceptor.class);
         beanClasses.add(EjbTransactionInterceptor.class);

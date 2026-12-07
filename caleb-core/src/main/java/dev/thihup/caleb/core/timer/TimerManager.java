@@ -6,7 +6,9 @@ import dev.thihup.caleb.core.descriptor.EjbJarDescriptor;
 import dev.thihup.caleb.core.interceptor.EjbInterceptorChain;
 import dev.thihup.caleb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.caleb.core.metadata.SessionBeanType;
+import dev.thihup.caleb.core.stateless.StatelessInstanceManager;
 import dev.thihup.caleb.spi.SecurityContextProvider;
+import dev.thihup.caleb.spi.StatelessPoolProvider.PooledInstance;
 import dev.thihup.caleb.spi.TimerStoreProvider;
 import dev.thihup.caleb.spi.TransactionProvider;
 import jakarta.enterprise.context.control.RequestContextController;
@@ -59,6 +61,7 @@ public class TimerManager {
     private final TimerStoreProvider timerStoreProvider;
     private final TransactionProvider transactionProvider;
     private final SecurityContextProvider securityContextProvider;
+    private final StatelessInstanceManager statelessInstanceManager;
     private final BeanManager beanManager;
     private final EjbRegistry registry;
     private final EjbJarDescriptor xmlDescriptor;
@@ -68,6 +71,7 @@ public class TimerManager {
         this.timerStoreProvider = null;
         this.transactionProvider = null;
         this.securityContextProvider = null;
+        this.statelessInstanceManager = null;
         this.beanManager = null;
         this.registry = null;
         this.xmlDescriptor = EjbJarDescriptor.EMPTY;
@@ -77,7 +81,7 @@ public class TimerManager {
                         TransactionProvider transactionProvider,
                         BeanManager beanManager,
                         EjbRegistry registry) {
-        this(timerStoreProvider, transactionProvider, null, beanManager, registry, EjbJarDescriptor.EMPTY);
+        this(timerStoreProvider, transactionProvider, null, null, beanManager, registry, EjbJarDescriptor.EMPTY);
     }
 
     public TimerManager(TimerStoreProvider timerStoreProvider,
@@ -85,7 +89,7 @@ public class TimerManager {
                         BeanManager beanManager,
                         EjbRegistry registry,
                         EjbJarDescriptor xmlDescriptor) {
-        this(timerStoreProvider, transactionProvider, null, beanManager, registry, xmlDescriptor);
+        this(timerStoreProvider, transactionProvider, null, null, beanManager, registry, xmlDescriptor);
     }
 
     public TimerManager(TimerStoreProvider timerStoreProvider,
@@ -94,9 +98,20 @@ public class TimerManager {
                         BeanManager beanManager,
                         EjbRegistry registry,
                         EjbJarDescriptor xmlDescriptor) {
+        this(timerStoreProvider, transactionProvider, securityContextProvider, null, beanManager, registry, xmlDescriptor);
+    }
+
+    public TimerManager(TimerStoreProvider timerStoreProvider,
+                        TransactionProvider transactionProvider,
+                        SecurityContextProvider securityContextProvider,
+                        StatelessInstanceManager statelessInstanceManager,
+                        BeanManager beanManager,
+                        EjbRegistry registry,
+                        EjbJarDescriptor xmlDescriptor) {
         this.timerStoreProvider = Objects.requireNonNull(timerStoreProvider, "TimerStoreProvider must not be null");
         this.transactionProvider = Objects.requireNonNull(transactionProvider, "TransactionProvider must not be null");
         this.securityContextProvider = securityContextProvider;
+        this.statelessInstanceManager = statelessInstanceManager;
         this.beanManager = Objects.requireNonNull(beanManager, "BeanManager must not be null");
         this.registry = Objects.requireNonNull(registry, "EjbRegistry must not be null");
         this.xmlDescriptor = xmlDescriptor != null ? xmlDescriptor : EjbJarDescriptor.EMPTY;
@@ -458,6 +473,8 @@ public class TimerManager {
         boolean activated = requestContext.activate();
         Bean<?> bean = null;
         CreationalContext<?> beanCtx = null;
+        PooledInstance<Object> leasedStateless = null;
+        boolean statelessSystemException = false;
         Lock acquiredSingletonLock = null;
         TransactionManager tm = transactionProvider.getTransactionManager();
         boolean isBmt = descriptor.transactionManagement() == TransactionManagementType.BEAN;
@@ -465,13 +482,19 @@ public class TimerManager {
         boolean pushedFrame = false;
         AutoCloseable runAsHandle = null;
         try {
-            bean = beanManager.resolve(beanManager.getBeans(
-                    descriptor.beanClass(), dev.thihup.caleb.core.cdi.EjbName.Literal.of(descriptor.ejbName())));
-            beanCtx = beanManager.createCreationalContext(bean);
             Method method = timer.getCallbackMethod();
-            Object instance = beanManager.isNormalScope(bean.getScope())
-                    ? getContextualInstance(bean, beanCtx)
-                    : beanManager.getReference(bean, descriptor.beanClass(), beanCtx);
+            Object instance;
+            if (descriptor.type() == SessionBeanType.STATELESS && statelessInstanceManager != null) {
+                leasedStateless = statelessInstanceManager.borrow(descriptor, null, beanManager);
+                instance = leasedStateless.instance();
+            } else {
+                bean = beanManager.resolve(beanManager.getBeans(
+                        descriptor.beanClass(), dev.thihup.caleb.core.cdi.EjbName.Literal.of(descriptor.ejbName())));
+                beanCtx = beanManager.createCreationalContext(bean);
+                instance = beanManager.isNormalScope(bean.getScope())
+                        ? getContextualInstance(bean, beanCtx)
+                        : beanManager.getReference(bean, descriptor.beanClass(), beanCtx);
+            }
 
             acquiredSingletonLock = acquireSingletonLockIfNeeded(descriptor, method);
 
@@ -487,7 +510,7 @@ public class TimerManager {
             EjbInvocationContext.push(new EjbInvocationContext.Frame(
                     descriptor,
                     instance,
-                    descriptor.beanClass(),
+                    null,
                     false,
                     null,
                     contextData,
@@ -545,6 +568,9 @@ public class TimerManager {
                     ? ite.getCause() : raw;
             LOGGER.log(System.Logger.Level.WARNING,
                     "Exception during timeout callback for bean " + descriptor.ejbName(), cause);
+            if (!descriptor.isApplicationException(cause)) {
+                statelessSystemException = true;
+            }
             if (startedCmtTx) {
                 safeRollback(tm);
                 return true;
@@ -569,6 +595,13 @@ public class TimerManager {
             }
             if (acquiredSingletonLock != null) {
                 acquiredSingletonLock.unlock();
+            }
+            if (leasedStateless != null) {
+                if (statelessSystemException) {
+                    statelessInstanceManager.discard(descriptor, leasedStateless);
+                } else {
+                    statelessInstanceManager.release(descriptor, leasedStateless);
+                }
             }
             if (beanCtx != null && bean != null && !beanManager.isNormalScope(bean.getScope())) {
                 beanCtx.release();

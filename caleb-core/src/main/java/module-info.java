@@ -18,6 +18,7 @@ module dev.thihup.caleb.core {
     exports dev.thihup.caleb.core.metadata;
     exports dev.thihup.caleb.core.provider;
     exports dev.thihup.caleb.core.stateful;
+    exports dev.thihup.caleb.core.stateless;
     exports dev.thihup.caleb.core.timer;
 
     opens dev.thihup.caleb.core.cdi;
@@ -25,10 +26,12 @@ module dev.thihup.caleb.core {
     opens dev.thihup.caleb.core.descriptor;
     opens dev.thihup.caleb.core.interceptor;
     opens dev.thihup.caleb.core.stateful;
+    opens dev.thihup.caleb.core.stateless;
     opens dev.thihup.caleb.core.timer;
 
     uses dev.thihup.caleb.spi.TransactionProvider;
     uses dev.thihup.caleb.spi.SecurityContextProvider;
+    uses dev.thihup.caleb.spi.StatelessPoolProvider;
     uses dev.thihup.caleb.spi.TimerStoreProvider;
     uses dev.thihup.caleb.spi.NamingProvider;
     uses dev.thihup.caleb.spi.AsyncExecutorProvider;
@@ -40,6 +43,8 @@ module dev.thihup.caleb.core {
         with dev.thihup.caleb.core.provider.LocalTransactionProvider;
     provides dev.thihup.caleb.spi.SecurityContextProvider
         with dev.thihup.caleb.core.provider.ThreadLocalSecurityContextProvider;
+    provides dev.thihup.caleb.spi.StatelessPoolProvider
+        with dev.thihup.caleb.core.provider.DefaultStatelessPoolProvider;
     provides dev.thihup.caleb.spi.NamingProvider
         with dev.thihup.caleb.core.provider.InMemoryNamingProvider;
     provides dev.thihup.caleb.spi.AsyncExecutorProvider

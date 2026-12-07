@@ -256,13 +256,16 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         }
         boolean startedTx = beginLifecycleTxIfNeeded(descriptor, jakarta.annotation.PostConstruct.class);
         dev.thihup.caleb.core.context.EjbInvocationContext.push(new dev.thihup.caleb.core.context.EjbInvocationContext.Frame(
-                descriptor, target, descriptor.beanClass(), false, null, new HashMap<>()));
+                descriptor, target, null, false, null, new HashMap<>(), null, false, true));
         try {
             dev.thihup.caleb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
                     descriptor, target, jakarta.annotation.PostConstruct.class,
                     registry.xmlDescriptor(), beanManager, () -> delegate.postConstruct(instance));
             if (startedTx) {
                 completeLifecycleTx();
+            }
+            if (descriptor.type() == SessionBeanType.SINGLETON) {
+                registry.recordSingletonInitialized(descriptor);
             }
         } catch (Throwable t) {
             if (startedTx) {
@@ -299,6 +302,10 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
     @Override
     public void preDestroy(X instance) {
         Object target = unwrapProxyInstance(instance);
+        if (dev.thihup.caleb.core.stateless.StatelessInstanceManager.consumeSkipPreDestroy(instance)
+                || dev.thihup.caleb.core.stateless.StatelessInstanceManager.consumeSkipPreDestroy(target)) {
+            return;
+        }
         EjbBeanDescriptor descriptor = registry.findByClass(targetClass).orElse(null);
         if (descriptor == null) {
             delegate.preDestroy(instance);
@@ -310,7 +317,7 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
         }
         boolean startedTx = beginLifecycleTxIfNeeded(descriptor, jakarta.annotation.PreDestroy.class);
         dev.thihup.caleb.core.context.EjbInvocationContext.push(new dev.thihup.caleb.core.context.EjbInvocationContext.Frame(
-                descriptor, target, descriptor.beanClass(), false, null, new HashMap<>()));
+                descriptor, target, null, false, null, new HashMap<>(), null, false, true));
         try {
             dev.thihup.caleb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
                     descriptor, target, jakarta.annotation.PreDestroy.class,

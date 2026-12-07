@@ -7,6 +7,7 @@ import dev.thihup.caleb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.caleb.core.metadata.EjbMetadataScanner;
 import dev.thihup.caleb.core.metadata.SessionBeanType;
 import dev.thihup.caleb.core.stateful.StatefulInstanceManager;
+import dev.thihup.caleb.core.stateless.StatelessInstanceManager;
 import dev.thihup.caleb.core.timer.EjbTimerService;
 import dev.thihup.caleb.core.timer.TimerManager;
 import dev.thihup.caleb.spi.AsyncExecutorProvider;
@@ -15,6 +16,7 @@ import dev.thihup.caleb.spi.NamingProvider;
 import dev.thihup.caleb.spi.NamingReference;
 import dev.thihup.caleb.spi.SecurityContextProvider;
 import dev.thihup.caleb.spi.SpiLoader;
+import dev.thihup.caleb.spi.StatelessPoolProvider;
 import dev.thihup.caleb.spi.TimerStoreProvider;
 import dev.thihup.caleb.spi.TransactionProvider;
 import jakarta.ejb.EJBContext;
@@ -84,6 +86,8 @@ public class EjbLiteExtension implements Extension {
     private SecurityContextProvider securityContextProvider;
     private NamingProvider namingProvider;
     private AsyncExecutorProvider asyncExecutorProvider;
+    private StatelessPoolProvider statelessPoolProvider;
+    private StatelessInstanceManager statelessInstanceManager;
     private TimerStoreProvider timerStoreProvider;
     private DeploymentDescriptorProvider deploymentDescriptorProvider;
     private TimerManager timerManager;
@@ -124,6 +128,8 @@ public class EjbLiteExtension implements Extension {
         this.securityContextProvider = SpiLoader.loadHighestPriority(SecurityContextProvider.class, SecurityContextProvider::priority, cl);
         this.namingProvider = SpiLoader.loadHighestPriority(NamingProvider.class, NamingProvider::priority, cl);
         this.asyncExecutorProvider = SpiLoader.loadHighestPriority(AsyncExecutorProvider.class, AsyncExecutorProvider::priority, cl);
+        this.statelessPoolProvider = SpiLoader.loadHighestPriority(StatelessPoolProvider.class, StatelessPoolProvider::priority, cl);
+        this.statelessInstanceManager = new StatelessInstanceManager(this.statelessPoolProvider);
         this.timerStoreProvider = SpiLoader.loadHighestPriority(TimerStoreProvider.class, TimerStoreProvider::priority, cl);
         this.deploymentDescriptorProvider = SpiLoader.loadHighestPriority(
                 DeploymentDescriptorProvider.class, DeploymentDescriptorProvider::priority, cl);
@@ -248,6 +254,18 @@ public class EjbLiteExtension implements Extension {
                 .createWith(ctx -> statefulInstanceManager);
 
         abd.addBean()
+                .beanClass(StatelessPoolProvider.class)
+                .types(StatelessPoolProvider.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> statelessPoolProvider);
+
+        abd.addBean()
+                .beanClass(StatelessInstanceManager.class)
+                .types(StatelessInstanceManager.class, Object.class)
+                .scope(ApplicationScoped.class)
+                .createWith(ctx -> statelessInstanceManager);
+
+        abd.addBean()
                 .beanClass(TransactionProvider.class)
                 .types(TransactionProvider.class, Object.class)
                 .scope(ApplicationScoped.class)
@@ -286,7 +304,8 @@ public class EjbLiteExtension implements Extension {
                 .createWith(ctx -> ejbJarDescriptor);
 
         this.timerManager = new TimerManager(
-                timerStoreProvider, transactionProvider, securityContextProvider, beanManager, registry, ejbJarDescriptor);
+                timerStoreProvider, transactionProvider, securityContextProvider, statelessInstanceManager,
+                beanManager, registry, ejbJarDescriptor);
         abd.addBean()
                 .beanClass(TimerManager.class)
                 .types(TimerManager.class, Object.class)
@@ -320,6 +339,12 @@ public class EjbLiteExtension implements Extension {
                     .scope(ApplicationScoped.class)
                     .createWith(ctx -> transactionProvider.getUserTransaction());
         }
+
+        abd.<Object>addObserverMethod()
+                .beanClass(EjbLiteExtension.class)
+                .observedType(Object.class)
+                .qualifiers(jakarta.enterprise.context.BeforeDestroyed.Literal.APPLICATION)
+                .notifyWith(eventContext -> destroySingletonsInReverseOrder(beanManager));
     }
 
     public <X> void processInjectionTarget(@Observes ProcessInjectionTarget<X> pit, BeanManager beanManager) {
@@ -371,17 +396,22 @@ public class EjbLiteExtension implements Extension {
     }
 
     private void bindEnvironmentEntriesAndRefs(BeanManager beanManager) throws NamingException {
-        List<EjbJarDescriptor.EnvEntryXml> allEnvEntries = new ArrayList<>(ejbJarDescriptor.webEnvEntries());
-        List<EjbJarDescriptor.EjbLocalRefXml> allRefs = new ArrayList<>(ejbJarDescriptor.webEjbLocalRefs());
-        List<EjbJarDescriptor.ResourceRefXml> allResourceRefs = new ArrayList<>(ejbJarDescriptor.webResourceRefs());
-        for (EjbJarDescriptor.SessionBeanXml sb : ejbJarDescriptor.sessionBeans()) {
-            allEnvEntries.addAll(sb.envEntries());
-            allRefs.addAll(sb.ejbLocalRefs());
-            allResourceRefs.addAll(sb.resourceRefs());
-        }
-
         ClassLoader cl = Thread.currentThread().getContextClassLoader();
-        for (EjbJarDescriptor.EnvEntryXml entry : allEnvEntries) {
+        bindScopedEnvEntries(null, ejbJarDescriptor.webEnvEntries(), cl);
+        bindScopedLocalRefs(null, ejbJarDescriptor.webEjbLocalRefs(), beanManager, cl);
+        bindScopedResourceRefs(null, ejbJarDescriptor.webResourceRefs(), beanManager, cl);
+        for (EjbJarDescriptor.SessionBeanXml sb : ejbJarDescriptor.sessionBeans()) {
+            String ejbName = sb.ejbName();
+            bindScopedEnvEntries(ejbName, sb.envEntries(), cl);
+            bindScopedLocalRefs(ejbName, sb.ejbLocalRefs(), beanManager, cl);
+            bindScopedResourceRefs(ejbName, sb.resourceRefs(), beanManager, cl);
+        }
+    }
+
+    private void bindScopedEnvEntries(String ejbName,
+                                      List<EjbJarDescriptor.EnvEntryXml> entries,
+                                      ClassLoader cl) throws NamingException {
+        for (EjbJarDescriptor.EnvEntryXml entry : entries) {
             Object boundValue = null;
             if (entry.lookupName() != null && !entry.lookupName().isBlank()) {
                 String targetJndi = entry.lookupName().startsWith("java:")
@@ -411,13 +441,26 @@ public class EjbLiteExtension implements Extension {
             if (entry.name() != null && !entry.name().isBlank()) {
                 String jndiName = entry.name().startsWith("java:") ? entry.name() : "java:comp/env/" + entry.name();
                 namingProvider.bind(jndiName, boundValue);
+                if (ejbName != null && !ejbName.isBlank()) {
+                    String localRel = entry.name().startsWith("java:comp/env/")
+                            ? entry.name().substring("java:comp/env/".length())
+                            : (entry.name().startsWith("java:") ? null : entry.name());
+                    if (localRel != null) {
+                        namingProvider.bind("caleb:comp/" + ejbName + "/env/" + localRel, boundValue);
+                    }
+                }
             }
             for (EjbJarDescriptor.InjectionTargetXml target : entry.injectionTargets()) {
                 namingProvider.bind("java:comp/env/" + target.className() + "/" + target.memberName(), boundValue);
             }
         }
+    }
 
-        for (EjbJarDescriptor.EjbLocalRefXml ref : allRefs) {
+    private void bindScopedLocalRefs(String ejbName,
+                                     List<EjbJarDescriptor.EjbLocalRefXml> refs,
+                                     BeanManager beanManager,
+                                     ClassLoader cl) throws NamingException {
+        for (EjbJarDescriptor.EjbLocalRefXml ref : refs) {
             NamingReference namingRef = resolveLocalRef(ref, beanManager, cl);
             if (namingRef == null) {
                 continue;
@@ -425,13 +468,26 @@ public class EjbLiteExtension implements Extension {
             if (ref.name() != null && !ref.name().isBlank()) {
                 String jndiName = ref.name().startsWith("java:") ? ref.name() : "java:comp/env/" + ref.name();
                 namingProvider.bind(jndiName, namingRef);
+                if (ejbName != null && !ejbName.isBlank()) {
+                    String localRel = ref.name().startsWith("java:comp/env/")
+                            ? ref.name().substring("java:comp/env/".length())
+                            : (ref.name().startsWith("java:") ? null : ref.name());
+                    if (localRel != null) {
+                        namingProvider.bind("caleb:comp/" + ejbName + "/env/" + localRel, namingRef);
+                    }
+                }
             }
             for (EjbJarDescriptor.InjectionTargetXml target : ref.injectionTargets()) {
                 namingProvider.bind("java:comp/env/" + target.className() + "/" + target.memberName(), namingRef);
             }
         }
+    }
 
-        for (EjbJarDescriptor.ResourceRefXml ref : allResourceRefs) {
+    private void bindScopedResourceRefs(String ejbName,
+                                        List<EjbJarDescriptor.ResourceRefXml> refs,
+                                        BeanManager beanManager,
+                                        ClassLoader cl) throws NamingException {
+        for (EjbJarDescriptor.ResourceRefXml ref : refs) {
             Object bound = resolveResourceRefValue(ref, beanManager, cl);
             if (bound == null) {
                 continue;
@@ -441,6 +497,14 @@ public class EjbLiteExtension implements Extension {
                         ? ref.refName()
                         : "java:comp/env/" + ref.refName();
                 namingProvider.bind(jndiName, bound);
+                if (ejbName != null && !ejbName.isBlank()) {
+                    String localRel = ref.refName().startsWith("java:comp/env/")
+                            ? ref.refName().substring("java:comp/env/".length())
+                            : (ref.refName().startsWith("java:") ? null : ref.refName());
+                    if (localRel != null) {
+                        namingProvider.bind("caleb:comp/" + ejbName + "/env/" + localRel, bound);
+                    }
+                }
             }
             for (EjbJarDescriptor.InjectionTargetXml target : ref.injectionTargets()) {
                 namingProvider.bind("java:comp/env/" + target.className() + "/" + target.memberName(), bound);
@@ -635,12 +699,47 @@ public class EjbLiteExtension implements Extension {
         };
     }
 
+    private void destroySingletonsInReverseOrder(BeanManager beanManager) {
+        List<EjbBeanDescriptor> initialized = registry.initializedSingletons();
+        if (initialized.isEmpty()) {
+            return;
+        }
+        try {
+            var context = beanManager.getContext(ApplicationScoped.class);
+            if (!(context instanceof jakarta.enterprise.context.spi.AlterableContext alterable)) {
+                return;
+            }
+            for (int i = initialized.size() - 1; i >= 0; i--) {
+                EjbBeanDescriptor descriptor = initialized.get(i);
+                try {
+                    java.util.Set<Bean<?>> beans = beanManager.getBeans(
+                            descriptor.beanClass(), EjbName.Literal.of(descriptor.ejbName()));
+                    if (beans.isEmpty()) {
+                        beans = beanManager.getBeans(descriptor.beanClass(), Default.Literal.INSTANCE);
+                    }
+                    Bean<?> bean = beanManager.resolve(beans);
+                    if (bean != null && bean.getScope() == ApplicationScoped.class) {
+                        alterable.destroy(bean);
+                    }
+                } catch (RuntimeException ignored) {
+                    // Best-effort reverse singleton destruction
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // ApplicationScoped context may already be inactive
+        }
+    }
+
     public void beforeShutdown(@Observes BeforeShutdown bs) {
         if (superseded) {
             return;
         }
         if (timerManager != null) {
             timerManager.cancelAll();
+        }
+        statefulInstanceManager.shutdown();
+        if (statelessPoolProvider != null) {
+            statelessPoolProvider.shutdown();
         }
         if (asyncExecutorProvider != null) {
             asyncExecutorProvider.shutdown();

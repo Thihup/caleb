@@ -76,6 +76,10 @@ public class EjbSessionContext implements SessionContext {
 
     @Override
     public Principal getCallerPrincipal() throws IllegalStateException {
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame != null && frame.lifecycleCallback() && frame.descriptor().type() == SessionBeanType.STATELESS) {
+            throw new IllegalStateException("getCallerPrincipal() is not allowed in @Stateless lifecycle callbacks (Spec §4.7.2)");
+        }
         return securityContextProvider.getCallerPrincipal();
     }
 
@@ -83,6 +87,9 @@ public class EjbSessionContext implements SessionContext {
     public boolean isCallerInRole(String roleName) throws IllegalStateException {
         String effectiveRole = roleName;
         EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame != null && frame.lifecycleCallback() && frame.descriptor().type() == SessionBeanType.STATELESS) {
+            throw new IllegalStateException("isCallerInRole() is not allowed in @Stateless lifecycle callbacks (Spec §4.7.2)");
+        }
         if (frame != null && frame.descriptor().securityMetadata() != null) {
             effectiveRole = frame.descriptor().securityMetadata().resolveRoleLink(roleName);
         }
@@ -157,6 +164,24 @@ public class EjbSessionContext implements SessionContext {
     public Object lookup(String name) throws IllegalArgumentException {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("Lookup name must not be null or blank");
+        }
+        EjbInvocationContext.Frame frame = EjbInvocationContext.current();
+        if (frame != null) {
+            String ejbName = frame.descriptor().ejbName();
+            String scopedCandidate = null;
+            if (name.startsWith("java:comp/env/")) {
+                scopedCandidate = "caleb:comp/" + ejbName + "/env/" + name.substring("java:comp/env/".length());
+            } else if (!name.startsWith("java:")) {
+                String normalized = name.startsWith("/") ? name.substring(1) : name;
+                scopedCandidate = "caleb:comp/" + ejbName + "/env/" + normalized;
+            }
+            if (scopedCandidate != null) {
+                try {
+                    return namingProvider.lookup(scopedCandidate);
+                } catch (NamingException ignored) {
+                    // Fall through to shared namespace lookup
+                }
+            }
         }
         try {
             return namingProvider.lookup(name);

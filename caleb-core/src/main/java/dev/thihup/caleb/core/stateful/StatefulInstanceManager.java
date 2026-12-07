@@ -10,6 +10,10 @@ import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Tracks lifecycle state, serialized access locks, timeout expiration, and passivation/activation
@@ -17,8 +21,13 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public class StatefulInstanceManager {
 
+    public static final String PROP_EVICTION_INTERVAL_MS = "dev.thihup.caleb.stateful.evictionIntervalMs";
+    private static final long DEFAULT_EVICTION_INTERVAL_MS = 100L;
+
     private final Map<IdentityWeakKey, StatefulInstanceState> states = new ConcurrentHashMap<>();
     private final ReferenceQueue<Object> refQueue = new ReferenceQueue<>();
+    private final AtomicBoolean evictorStarted = new AtomicBoolean(false);
+    private volatile ScheduledExecutorService evictor;
 
     public StatefulInstanceManager() {
     }
@@ -34,6 +43,87 @@ public class StatefulInstanceManager {
         StatefulInstanceState created = new StatefulInstanceState(System.nanoTime());
         StatefulInstanceState race = states.putIfAbsent(new IdentityWeakKey(unwrapped, refQueue), created);
         return race != null ? race : created;
+    }
+
+    public void trackForEviction(StatefulInstanceState state, EjbBeanDescriptor descriptor) {
+        if (state == null || descriptor == null || descriptor.statefulMetadata() == null) {
+            return;
+        }
+        state.setDescriptor(descriptor);
+        if (descriptor.statefulMetadata().statefulTimeoutNanos() > 0 && evictorStarted.compareAndSet(false, true)) {
+            startEvictor();
+        }
+    }
+
+    private void startEvictor() {
+        long intervalMs = DEFAULT_EVICTION_INTERVAL_MS;
+        String raw = System.getProperty(PROP_EVICTION_INTERVAL_MS);
+        if (raw != null && !raw.isBlank()) {
+            try {
+                long parsed = Long.parseLong(raw.trim());
+                if (parsed > 0) {
+                    intervalMs = parsed;
+                }
+            } catch (NumberFormatException ignored) {
+                // Keep default interval
+            }
+        }
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "caleb-stateful-evictor");
+            t.setDaemon(true);
+            return t;
+        });
+        this.evictor = scheduler;
+        scheduler.scheduleWithFixedDelay(this::evictExpired, intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+    }
+
+    public void evictExpired() {
+        expungeStaleEntries();
+        long now = System.nanoTime();
+        for (Map.Entry<IdentityWeakKey, StatefulInstanceState> entry : states.entrySet()) {
+            Object instance = entry.getKey().get();
+            StatefulInstanceState state = entry.getValue();
+            if (instance == null) {
+                states.remove(entry.getKey(), state);
+                continue;
+            }
+            if (state.isRemoved()) {
+                continue;
+            }
+            EjbBeanDescriptor descriptor = state.getDescriptor();
+            if (descriptor == null || descriptor.statefulMetadata() == null) {
+                continue;
+            }
+            long timeoutNanos = descriptor.statefulMetadata().statefulTimeoutNanos();
+            if (timeoutNanos <= 0 || !state.isExpired(timeoutNanos, now)) {
+                continue;
+            }
+            if (!state.lock().tryLock()) {
+                continue;
+            }
+            try {
+                if (!state.isRemoved()
+                        && state.getActiveTransactionKey() == null
+                        && state.getBmtTransaction() == null
+                        && state.isExpired(timeoutNanos, System.nanoTime())) {
+                    destroyInstance(instance, state, descriptor, true);
+                    state.setDescriptor(null);
+                }
+            } catch (RuntimeException ignored) {
+                // Best-effort background eviction
+            } finally {
+                state.lock().unlock();
+            }
+        }
+    }
+
+    public void shutdown() {
+        ScheduledExecutorService scheduler = this.evictor;
+        if (scheduler != null) {
+            scheduler.shutdownNow();
+            this.evictor = null;
+        }
+        states.clear();
     }
 
     /**

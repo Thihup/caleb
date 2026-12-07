@@ -4,11 +4,14 @@ import dev.thihup.caleb.core.descriptor.EjbJarDescriptor;
 import dev.thihup.caleb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.caleb.core.metadata.SessionBeanType;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
@@ -21,6 +24,7 @@ public class EjbRegistry {
     private final Map<Class<?>, ReentrantReadWriteLock> singletonLocks = new ConcurrentHashMap<>();
     private final Map<Object, EjbBeanDescriptor> instanceDescriptors =
             Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private final List<EjbBeanDescriptor> initializedSingletons = new CopyOnWriteArrayList<>();
     private volatile EjbJarDescriptor xmlDescriptor = EjbJarDescriptor.EMPTY;
 
     public EjbRegistry() {
@@ -76,5 +80,19 @@ public class EjbRegistry {
 
     public ReentrantReadWriteLock getSingletonLock(Class<?> beanClass) {
         return singletonLocks.get(beanClass);
+    }
+
+    public void recordSingletonInitialized(EjbBeanDescriptor descriptor) {
+        if (descriptor != null && descriptor.type() == SessionBeanType.SINGLETON) {
+            synchronized (initializedSingletons) {
+                if (!initializedSingletons.contains(descriptor)) {
+                    initializedSingletons.add(descriptor);
+                }
+            }
+        }
+    }
+
+    public List<EjbBeanDescriptor> initializedSingletons() {
+        return new ArrayList<>(initializedSingletons);
     }
 }

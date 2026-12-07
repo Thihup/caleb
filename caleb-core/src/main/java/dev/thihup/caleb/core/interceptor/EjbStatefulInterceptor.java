@@ -72,6 +72,7 @@ public class EjbStatefulInterceptor implements java.io.Serializable {
 
         EjbBeanDescriptor.StatefulMetadata stateful = descriptor.statefulMetadata();
         StatefulInstanceState state = statefulManager.getOrCreateState(target);
+        statefulManager.trackForEviction(state, descriptor);
         if (state.isRemoved()) {
             throw new NoSuchEJBException("Stateful session bean " + descriptor.ejbName() + " has already been removed");
         }

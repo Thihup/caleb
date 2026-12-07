@@ -73,14 +73,6 @@ public class EjbXmlInterceptor implements java.io.Serializable {
     }
 
     private static Class<?> resolveBeanClass(Class<?> candidate) {
-        Class<?> current = candidate;
-        while (current != null && current.getName().contains("$")) {
-            Class<?> superclass = current.getSuperclass();
-            if (superclass == null || superclass == Object.class) {
-                break;
-            }
-            current = superclass;
-        }
-        return current;
+        return dev.thihup.caleb.core.context.EjbInvocationContext.resolveBeanClass(candidate);
     }
 }

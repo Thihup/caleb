@@ -7,6 +7,7 @@ import dev.thihup.caleb.core.interceptor.EjbAsyncInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbConcurrencyInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbSecurityInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbStatefulInterceptor;
+import dev.thihup.caleb.core.interceptor.EjbStatelessPoolInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbTransactionInterceptor;
 import dev.thihup.caleb.core.interceptor.EjbXmlInterceptor;
 import jakarta.enterprise.context.control.RequestContextController;
@@ -84,6 +85,7 @@ public class CalebCdiContainer implements DeployableContainer<CalebCdiConfigurat
             ClassLoader cl = Thread.currentThread().getContextClassLoader();
             Set<Class<?>> beanClasses = new LinkedHashSet<>();
             beanClasses.add(EjbAsyncInterceptor.class);
+            beanClasses.add(EjbStatelessPoolInterceptor.class);
             beanClasses.add(EjbSecurityInterceptor.class);
             beanClasses.add(EjbConcurrencyInterceptor.class);
             beanClasses.add(EjbTransactionInterceptor.class);

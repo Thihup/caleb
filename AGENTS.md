@@ -8,8 +8,8 @@ This file captures the architecture, invariants, build/test commands, and the fu
 
 | Module | Artifact ID | JPMS Module Name | Responsibility |
 | :--- | :--- | :--- | :--- |
-| `caleb-spi` | `caleb-spi` | `dev.thihup.caleb.spi` | Pluggable SPIs (`TransactionProvider`, `SecurityContextProvider`, `TimerStoreProvider`, `NamingProvider`, `AsyncExecutorProvider`, `DeploymentDescriptorProvider`) + priority-ordered `SpiLoader`. |
-| `caleb-core` | `caleb-core` | `dev.thihup.caleb.core` | CDI `Extension` (`EjbLiteExtension`), metadata scanner, invocation context/SessionContext, concurrency/TX/async/security interceptors, and self-contained default SPI providers. |
+| `caleb-spi` | `caleb-spi` | `dev.thihup.caleb.spi` | Pluggable SPIs (`TransactionProvider`, `SecurityContextProvider`, `StatelessPoolProvider`, `TimerStoreProvider`, `NamingProvider`, `AsyncExecutorProvider`, `DeploymentDescriptorProvider`) + priority-ordered `SpiLoader`. |
+| `caleb-core` | `caleb-core` | `dev.thihup.caleb.core` | CDI `Extension` (`EjbLiteExtension`), metadata scanner, invocation context/SessionContext, stateless pooling, concurrency/TX/async/security interceptors, and self-contained default SPI providers. |
 | `caleb-servlet` | `caleb-servlet` | `dev.thihup.caleb.servlet` | Optional minimal bridge (`ServletEjbBridgeListener`) ONLY for what leaks across Servlet <-> EJB boundaries: HTTP request caller `Principal` / `isCallerInRole`, and `WEB-INF/ejb-jar.xml` discovery. |
 | `caleb-tests` | `caleb-tests` | *(tests)* | JUnit 5 tests executed against **Weld SE** in **both** `--module-path` (`default-test`) and `--class-path` (`class-path`) modes. |
 | `caleb-tests-owb` | `caleb-tests-owb` | *(tests)* | Shared test suite executed against **Apache OpenWebBeans 4.0.x**. |
@@ -56,17 +56,17 @@ Spec baseline: [Jakarta Enterprise Beans 4.0 Core Spec](https://jakarta.ee/speci
 
 ### Phase 1: Foundation, CDI Discovery, Singletons & Concurrency *(Implemented in Bootstrap)*
 - [x] Multi-module Maven build, Java 17 release target, `-Xlint:all -Werror`, JPMS `module-info.java` + `META-INF/services`.
-- [x] SPI layer (`TransactionProvider`, `SecurityContextProvider`, `TimerStoreProvider`, `NamingProvider`, `AsyncExecutorProvider`, `DeploymentDescriptorProvider`, `SpiLoader`).
-- [x] `EjbLiteExtension`: detects `@Stateless`, `@Stateful`, `@Singleton`; assigns CDI scopes (`@Singleton` -> `@ApplicationScoped`, `@Stateless`/`@Stateful` -> `@Dependent`); adds `@EjbManaged`; rejects `@Remote` in Lite mode.
-- [x] `@Startup` + `@DependsOn` topological ordering and circular dependency detection (`DeploymentException`) in `AfterDeploymentValidation`.
-- [x] Container-Managed Concurrency for `@Singleton` (`@ConcurrencyManagement(CONTAINER)`, `@Lock(READ|WRITE)`, `@AccessTimeout(0|>0|-1)` -> `ConcurrentAccessException` / `ConcurrentAccessTimeoutException`) in `EjbConcurrencyInterceptor`.
+- [x] SPI layer (`TransactionProvider`, `SecurityContextProvider`, `StatelessPoolProvider`, `TimerStoreProvider`, `NamingProvider`, `AsyncExecutorProvider`, `DeploymentDescriptorProvider`, `SpiLoader`).
+- [x] `EjbLiteExtension`: detects `@Stateless`, `@Stateful`, `@Singleton`; assigns CDI scopes (`@Singleton` -> `@ApplicationScoped`, `@Stateless` pooled via `EjbStatelessPoolInterceptor` + `StatelessInstanceManager`, `@Stateful` -> `@Dependent`); adds `@EjbManaged`; rejects `@Remote` in Lite mode.
+- [x] `@Startup` + `@DependsOn` topological ordering, circular dependency detection (`DeploymentException`), and reverse-order `@PreDestroy` on shutdown.
+- [x] Container-Managed Concurrency for `@Singleton` (`@ConcurrencyManagement(CONTAINER)`, `@Lock(READ|WRITE)`, `IllegalLoopbackException` on `READ` -> `WRITE` upgrade, `@AccessTimeout(0|>0|-1)` -> `ConcurrentAccessException` / `ConcurrentAccessTimeoutException`) in `EjbConcurrencyInterceptor`.
 - [x] `SessionContext` / `EJBContext` CDI producer (`getCallerPrincipal`, `isCallerInRole`, `getRollbackOnly`, `setRollbackOnly`, `lookup`, `getBusinessObject`, `getInvokedBusinessInterface`, `wasCancelCalled` stub).
 - [x] Servlet thin bridge (`ServletEjbBridgeListener`, `ServletSecurityContextProvider`, `WebInfDescriptorProvider`).
 
 ### Phase 2: `@Stateful` Lifecycle & Concurrency (Spec Chapters 4.3, 4.6, 4.7) *(Implemented)*
 - [x] Passivation callbacks (`@PrePassivate`, `@PostActivate`) and `passivationCapable` metadata/validation via `StatefulInstanceManager`.
 - [x] `@Remove(retainIfException = false|true)` interceptor behavior to destroy stateful instances upon normal completion (or when `retainIfException=false` on application exception, and discard without `@PreDestroy` on system exceptions).
-- [x] `@StatefulTimeout` tracking and idle eviction (`NoSuchEJBException` when expired or removed).
+- [x] `@StatefulTimeout` tracking, active background eviction, and lazy expiration (`NoSuchEJBException` when expired or removed).
 - [x] Per-instance serialized access for `@Stateful` with `@AccessTimeout` (throw `ConcurrentAccessException` or `ConcurrentAccessTimeoutException`).
 - [x] `jakarta.ejb.SessionSynchronization` (`afterBegin`, `beforeCompletion`, `afterCompletion`) and `@AfterBegin`/`@BeforeCompletion`/`@AfterCompletion` integration with `TransactionSynchronizationRegistry` (and BMT validation).
 

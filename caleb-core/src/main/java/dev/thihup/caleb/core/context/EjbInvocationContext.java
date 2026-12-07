@@ -176,6 +176,7 @@ public final class EjbInvocationContext {
         private final Map<String, Object> contextData;
         private final Method invokedMethod;
         private final boolean timeoutInvocation;
+        private final boolean lifecycleCallback;
 
         public Frame(EjbBeanDescriptor descriptor,
                      Object target,
@@ -183,7 +184,7 @@ public final class EjbInvocationContext {
                      boolean asyncInvocation,
                      AtomicBoolean cancelCalled,
                      Map<String, Object> contextData) {
-            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, null, false);
+            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, null, false, false);
         }
 
         public Frame(EjbBeanDescriptor descriptor,
@@ -193,7 +194,7 @@ public final class EjbInvocationContext {
                      AtomicBoolean cancelCalled,
                      Map<String, Object> contextData,
                      Method invokedMethod) {
-            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, invokedMethod, false);
+            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, invokedMethod, false, false);
         }
 
         public Frame(EjbBeanDescriptor descriptor,
@@ -204,6 +205,18 @@ public final class EjbInvocationContext {
                      Map<String, Object> contextData,
                      Method invokedMethod,
                      boolean timeoutInvocation) {
+            this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, invokedMethod, timeoutInvocation, false);
+        }
+
+        public Frame(EjbBeanDescriptor descriptor,
+                     Object target,
+                     Class<?> invokedBusinessInterface,
+                     boolean asyncInvocation,
+                     AtomicBoolean cancelCalled,
+                     Map<String, Object> contextData,
+                     Method invokedMethod,
+                     boolean timeoutInvocation,
+                     boolean lifecycleCallback) {
             this.descriptor = descriptor;
             this.target = target;
             this.invokedBusinessInterface = invokedBusinessInterface;
@@ -212,6 +225,11 @@ public final class EjbInvocationContext {
             this.contextData = contextData != null ? contextData : new HashMap<>();
             this.invokedMethod = invokedMethod;
             this.timeoutInvocation = timeoutInvocation;
+            this.lifecycleCallback = lifecycleCallback;
+        }
+
+        public boolean lifecycleCallback() {
+            return lifecycleCallback;
         }
 
         public Method invokedMethod() {

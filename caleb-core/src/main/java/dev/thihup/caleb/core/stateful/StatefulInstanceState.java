@@ -1,5 +1,6 @@
 package dev.thihup.caleb.core.stateful;
 
+import dev.thihup.caleb.core.metadata.EjbBeanDescriptor;
 import jakarta.transaction.Transaction;
 
 import java.util.concurrent.locks.ReentrantLock;
@@ -17,6 +18,7 @@ public class StatefulInstanceState {
     private volatile long lastAccessNanos;
     private volatile Object activeTransactionKey;
     private volatile Transaction bmtTransaction;
+    private volatile EjbBeanDescriptor descriptor;
 
     public StatefulInstanceState(long initialAccessNanos) {
         this.lastAccessNanos = initialAccessNanos;
@@ -81,5 +83,13 @@ public class StatefulInstanceState {
 
     public void setBmtTransaction(Transaction bmtTransaction) {
         this.bmtTransaction = bmtTransaction;
+    }
+
+    public EjbBeanDescriptor getDescriptor() {
+        return descriptor;
+    }
+
+    public void setDescriptor(EjbBeanDescriptor descriptor) {
+        this.descriptor = descriptor;
     }
 }

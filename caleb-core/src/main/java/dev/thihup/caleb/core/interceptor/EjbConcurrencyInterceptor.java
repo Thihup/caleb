@@ -9,6 +9,7 @@ import jakarta.annotation.Priority;
 import jakarta.ejb.ConcurrencyManagementType;
 import jakarta.ejb.ConcurrentAccessTimeoutException;
 import jakarta.ejb.EJBException;
+import jakarta.ejb.IllegalLoopbackException;
 import jakarta.ejb.LockType;
 import jakarta.inject.Inject;
 import jakarta.interceptor.AroundInvoke;
@@ -109,6 +110,12 @@ public class EjbConcurrencyInterceptor implements java.io.Serializable {
 
         Method method = ctx.getMethod();
         LockType lockType = descriptor.resolveLockType(method);
+        if (lockType == LockType.WRITE
+                && rwLock.getReadHoldCount() > 0
+                && rwLock.getWriteHoldCount() == 0) {
+            throw new IllegalLoopbackException("Cannot upgrade @Lock(READ) to @Lock(WRITE) reentrantly on @Singleton "
+                    + descriptor.ejbName() + "." + method.getName());
+        }
         Lock lock = lockType == LockType.READ ? rwLock.readLock() : rwLock.writeLock();
         long timeoutNanos = descriptor.resolveAccessTimeoutNanos(method);
 

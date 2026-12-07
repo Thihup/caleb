@@ -29,14 +29,14 @@ Add `caleb-core` and `caleb-servlet` to your `pom.xml`:
     <!-- Core CDI Extension & EJB 4.0 Lite runtime -->
     <dependency>
         <groupId>dev.thihup.caleb</groupId>
-        <artifactId>dev.thihup.caleb.core</artifactId>
+        <artifactId>caleb-core</artifactId>
         <version>4.0.0-SNAPSHOT</version>
     </dependency>
 
     <!-- Optional: bridges HttpServletRequest security & WEB-INF/ejb-jar.xml -->
     <dependency>
         <groupId>dev.thihup.caleb</groupId>
-        <artifactId>dev.thihup.caleb.servlet</artifactId>
+        <artifactId>caleb-servlet</artifactId>
         <version>4.0.0-SNAPSHOT</version>
     </dependency>
 </dependencies>
@@ -50,7 +50,7 @@ For non-Servlet environments (CLI tools, microservices, JUnit 5 tests), only `ca
 <dependencies>
     <dependency>
         <groupId>dev.thihup.caleb</groupId>
-        <artifactId>dev.thihup.caleb.core</artifactId>
+        <artifactId>caleb-core</artifactId>
         <version>4.0.0-SNAPSHOT</version>
     </dependency>
 
@@ -172,10 +172,22 @@ CalEB ships with lightweight, self-contained default providers (priority `0`). T
 | :--- | :--- | :--- |
 | `TransactionProvider` | `LocalTransactionProvider` | Supplies `TransactionManager`, `UserTransaction`, and `TransactionSynchronizationRegistry` for CMT/BMT. |
 | `SecurityContextProvider` | `ThreadLocalSecurityContextProvider` (`ServletSecurityContextProvider` has priority `50`) | Supplies caller `Principal`, role checks, `@RunAs`, and `@Asynchronous` context propagation. |
-| `NamingProvider` | `InMemoryNamingProvider` | Backs `java:global`, `java:app`, `java:module`, `java:comp` bindings and `EJBContext#lookup`. |
+| `StatelessPoolProvider` | `DefaultStatelessPoolProvider` | Manages per-EJB `@Stateless` instance pools, concurrency isolation, and system-exception discard without `@PreDestroy`. |
+| `NamingProvider` | `InMemoryNamingProvider` | Backs `java:global`, `java:app`, `java:module`, `java:comp` bindings (with per-bean `java:comp/env` isolation) and `EJBContext#lookup`. |
 | `AsyncExecutorProvider` | `DefaultAsyncExecutorProvider` | Supplies the `ExecutorService` for local `@Asynchronous` calls. |
 | `TimerStoreProvider` | `InMemoryTimerStoreProvider` | Supplies the `ScheduledExecutorService` and controls persistent timer support (`supportsPersistentTimers()`). |
 | `DeploymentDescriptorProvider` | `MetaInfDescriptorProvider` (`WebInfDescriptorProvider` has priority `50`) | Discovers `ejb-jar.xml` streams. |
+
+### Tuning `@Stateless` Pooling & `@Stateful` Eviction
+
+The default `DefaultStatelessPoolProvider` uses an elastic pool (`maxSize = 32`, `strictPooling = false`): it keeps up to `maxSize` warm instances per `@Stateless` EJB and creates temporary instances during traffic spikes (destroying excess instances on release). You can tune it via JVM system properties or replace it completely via `StatelessPoolProvider`:
+
+| System Property | Default | Description |
+| :--- | :--- | :--- |
+| `dev.thihup.caleb.stateless.pool.maxSize` | `32` | Maximum pooled instances retained per `@Stateless` bean (`0` = unbounded). |
+| `dev.thihup.caleb.stateless.pool.strictPooling` | `false` | When `true`, blocks incoming threads once `maxSize` instances are active (like WildFly `strict-max-pool` / TomEE `StrictPooling=true`). |
+| `dev.thihup.caleb.stateless.pool.borrowTimeoutMs` | `5000` | Wait timeout in milliseconds when `strictPooling=true` before throwing `ConcurrentAccessTimeoutException` (`< 0` = wait indefinitely). |
+| `dev.thihup.caleb.stateful.evictionIntervalMs` | `100` | Background sweep interval in milliseconds for evicting expired `@StatefulTimeout` instances. |
 
 ### Registering a Custom SPI Provider
 
@@ -198,4 +210,8 @@ For **JPA / JDBC / XA** workloads:
 
 ## 8. Specification Compliance
 
-CalEB targets **Jakarta Enterprise Beans 4.0 Lite** (Chapter 22 of the Jakarta Enterprise Beans 4.0 Core Specification) and has been verified against all **92 official Jakarta Enterprise Beans 4.0 Lite TCK servlet suites (563/563 tests passing)**, plus unit and integration tests executed in both JPMS (`--module-path`) and classpath (`--class-path`) modes.
+CalEB targets **Jakarta Enterprise Beans 4.0 Lite** (Chapter 22 of the Jakarta Enterprise Beans 4.0 Core Specification) and has been verified against:
+
+- **Jakarta Enterprise Beans 4.0 Lite TCK:** **92/92** official servlet suites (**563/563 tests passing**).
+- **Jakarta CDI 4.0 TCK (Enterprise Integration):** **99/99** tests passing.
+- **Multi-container test suite:** executed on **Weld SE** (`--module-path` and `--class-path`), **Apache OpenWebBeans 4.x**, **Tomcat 10.1**, **Jetty 12**, and **Piranha 25.x**.

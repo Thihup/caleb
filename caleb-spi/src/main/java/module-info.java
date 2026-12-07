@@ -10,6 +10,7 @@ module dev.thihup.caleb.spi {
     uses dev.thihup.caleb.spi.DeploymentDescriptorProvider;
     uses dev.thihup.caleb.spi.NamingProvider;
     uses dev.thihup.caleb.spi.SecurityContextProvider;
+    uses dev.thihup.caleb.spi.StatelessPoolProvider;
     uses dev.thihup.caleb.spi.TimerStoreProvider;
     uses dev.thihup.caleb.spi.TransactionProvider;
 }

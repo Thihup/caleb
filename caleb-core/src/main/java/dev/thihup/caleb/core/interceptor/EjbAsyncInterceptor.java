@@ -55,7 +55,8 @@ public class EjbAsyncInterceptor implements java.io.Serializable {
     @AroundInvoke
     public Object aroundInvoke(InvocationContext ctx) throws Exception {
         if (EjbInvocationContext.isDispatchingTimeout(ctx.getTarget(), ctx.getMethod())
-                || EjbInvocationContext.isDirectSelfCall(ctx.getTarget())) {
+                || EjbInvocationContext.isDirectSelfCall(ctx.getTarget())
+                || dev.thihup.caleb.core.stateless.StatelessInstanceManager.isPooledDispatchTarget(ctx.getTarget())) {
             return ctx.proceed();
         }
         Class<?> targetClass = resolveBeanClass(ctx.getTarget().getClass());
@@ -71,6 +72,8 @@ public class EjbAsyncInterceptor implements java.io.Serializable {
         }
 
         Supplier<AutoCloseable> securitySnapshot = securityContextProvider.captureContext();
+        Class<?> capturedView = EjbInvocationContext.currentInvokedView();
+        EjbBeanDescriptor capturedDescriptor = EjbInvocationContext.currentInvokedDescriptor();
         AtomicBoolean cancelFlag = new AtomicBoolean(false);
         AtomicBoolean started = new AtomicBoolean(false);
 
@@ -81,6 +84,12 @@ public class EjbAsyncInterceptor implements java.io.Serializable {
                     : null;
             boolean activated = controller != null && controller.activate();
             AutoCloseable secScope = securitySnapshot.get();
+            if (capturedView != null) {
+                EjbInvocationContext.pushInvokedView(capturedView);
+            }
+            if (capturedDescriptor != null) {
+                EjbInvocationContext.pushInvokedDescriptor(capturedDescriptor);
+            }
             try {
                 EjbInvocationContext.setPendingCancelFlag(cancelFlag);
                 try {
@@ -93,6 +102,12 @@ public class EjbAsyncInterceptor implements java.io.Serializable {
                     EjbInvocationContext.consumePendingCancelFlag();
                 }
             } finally {
+                if (capturedDescriptor != null) {
+                    EjbInvocationContext.popInvokedDescriptor();
+                }
+                if (capturedView != null) {
+                    EjbInvocationContext.popInvokedView();
+                }
                 try {
                     secScope.close();
                 } finally {
