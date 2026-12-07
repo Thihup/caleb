@@ -18,6 +18,14 @@ on:
           - '17'
           - '21'
           - '25'
+      vehicles:
+        description: 'TCK vehicles (servlet = fast single-vehicle, all = full 4-vehicle 2,216 tests)'
+        required: false
+        default: 'servlet'
+        type: choice
+        options:
+          - 'servlet'
+          - 'all'
 
 concurrency:
   group: tck-${{ github.ref }}
@@ -57,32 +65,34 @@ jobs:
         include:
           - name: ejb30-lite-core
             test: >-
-              com.sun.ts.tests.ejb30.lite.appexception.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.async.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.basic.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.ejbcontext.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.enventry.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.interceptor.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.lookup.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.naming.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.nointerface.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.packaging.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.singleton.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.tx.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.view.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb30.lite.xmloverride.**.*EjbliteservletTest
+              com.sun.ts.tests.ejb30.lite.appexception.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.async.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.basic.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.ejbcontext.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.enventry.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.interceptor.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.lookup.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.naming.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.nointerface.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.packaging.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.packaging.war.datasource.global.JsfClientEjblitejsfTest,
+              com.sun.ts.tests.ejb30.lite.tx.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.view.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb30.lite.xmloverride.**.*__VEHICLE__
+          - name: ejb30-lite-singleton
+            test: com.sun.ts.tests.ejb30.lite.singleton.**.*__VEHICLE__
           - name: ejb30-lite-stateful-concurrency
-            test: com.sun.ts.tests.ejb30.lite.stateful.concurrency.**.*EjbliteservletTest
+            test: com.sun.ts.tests.ejb30.lite.stateful.concurrency.**.*__VEHICLE__
           - name: ejb30-lite-stateful-timeout
             test: com.sun.ts.tests.ejb30.lite.stateful.timeout.**.*EjblitejspTest
           - name: ejb32-lite-timer-basic
             test: >-
-              com.sun.ts.tests.ejb32.lite.timer.basic.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb32.lite.timer.interceptor.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb32.lite.timer.service.**.*EjbliteservletTest,
-              com.sun.ts.tests.ejb32.lite.timer.timerconfig.**.*EjbliteservletTest
+              com.sun.ts.tests.ejb32.lite.timer.basic.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb32.lite.timer.interceptor.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb32.lite.timer.service.**.*__VEHICLE__,
+              com.sun.ts.tests.ejb32.lite.timer.timerconfig.**.*__VEHICLE__
           - name: ejb32-lite-timer-schedule
-            test: com.sun.ts.tests.ejb32.lite.timer.schedule.**.*EjbliteservletTest
+            test: com.sun.ts.tests.ejb32.lite.timer.schedule.**.*__VEHICLE__
     steps:
       - name: Checkout Sources
         uses: actions/checkout@v4
@@ -97,8 +107,15 @@ jobs:
       - name: Run EJB 4.0 Lite TCK (${{ matrix.name }})
         env:
           TEST_PATTERN: ${{ matrix.test }}
+          VEHICLE_MODE: ${{ github.event_name == 'schedule' && 'all' || inputs.vehicles || 'servlet' }}
         run: |
-          PATTERN="$(echo "$TEST_PATTERN" | tr -d ' \n')"
+          if [ "$VEHICLE_MODE" = "all" ]; then
+            SUFFIX="Test"
+          else
+            SUFFIX="EjbliteservletTest"
+          fi
+          PATTERN="$(echo "$TEST_PATTERN" | tr -d ' \n' | sed "s/__VEHICLE__/${SUFFIX}/g")"
+          echo "Running mode=${VEHICLE_MODE} (suffix=${SUFFIX})"
           mvn --no-transfer-progress -Ptck -pl caleb-tck -am test \
             "-Dtest=${PATTERN}" \
             "-Dsurefire.failIfNoSpecifiedTests=false" \
@@ -113,6 +130,39 @@ jobs:
         with:
           name: tck-reports-${{ matrix.name }}
           path: caleb-tck/target/surefire-reports
+          retention-days: 14
+          if-no-files-found: ignore
+
+  sigtest:
+    name: TCK (jakarta.ejb sigtest)
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ inputs.java_version || '21' }}
+          cache: 'maven'
+
+      - name: Run jakarta.ejb API Signature Test
+        run: |
+          mvn --no-transfer-progress -Ptck -pl caleb-tck -am verify -DskipTests \
+            -Daether.connector.basic.threads=2 \
+            -Daether.transport.http.retryHandler.count=5 \
+            -Daether.transport.http.retryHandler.interval=5000 \
+            -Daether.transport.http.retryHandler.intervalMax=30000
+
+      - name: Upload Signature Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tck-reports-sigtest
+          path: caleb-tck/target/surefire-reports/sigtest
           retention-days: 14
           if-no-files-found: ignore
 
