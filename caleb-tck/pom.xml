@@ -18,6 +18,8 @@
         <maven.deploy.skip>true</maven.deploy.skip>
         <tck.version>11.0.3</tck.version>
         <tck.forkCount>4</tck.forkCount>
+        <tck.groups>web</tck.groups>
+        <tck.stateful.timeout.wait.seconds>57</tck.stateful.timeout.wait.seconds>
     </properties>
 
     <dependencyManagement>
@@ -106,14 +108,68 @@
                     <useModulePath>false</useModulePath>
                     <forkCount>${tck.forkCount}</forkCount>
                     <reuseForks>true</reuseForks>
+                    <argLine>-Xmx512m</argLine>
+                    <groups>${tck.groups}</groups>
                     <dependenciesToScan>
                         <dependency>jakarta.tck:ejb30</dependency>
                         <dependency>jakarta.tck:ejb32</dependency>
                     </dependenciesToScan>
                     <systemPropertyVariables>
                         <java.naming.factory.initial>dev.thihup.caleb.tck.arquillian.CalebInitialContextFactory</java.naming.factory.initial>
+                        <test.ejb.stateful.timeout.wait.seconds>${tck.stateful.timeout.wait.seconds}</test.ejb.stateful.timeout.wait.seconds>
                     </systemPropertyVariables>
                 </configuration>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <version>3.8.1</version>
+                <executions>
+                    <execution>
+                        <id>unpack-ejb-sigfile</id>
+                        <phase>process-test-resources</phase>
+                        <goals>
+                            <goal>unpack</goal>
+                        </goals>
+                        <configuration>
+                            <artifactItems>
+                                <artifactItem>
+                                    <groupId>jakarta.tck</groupId>
+                                    <artifactId>signaturevalidation</artifactId>
+                                    <version>${tck.version}</version>
+                                    <type>jar</type>
+                                    <includes>com/sun/ts/tests/signaturetest/signature-repository/jakarta.ejb.sig</includes>
+                                    <outputDirectory>${project.build.directory}/sigtest</outputDirectory>
+                                </artifactItem>
+                                <artifactItem>
+                                    <groupId>jakarta.ejb</groupId>
+                                    <artifactId>jakarta.ejb-api</artifactId>
+                                    <type>jar</type>
+                                    <outputDirectory>${project.build.directory}/sigtest-classes</outputDirectory>
+                                </artifactItem>
+                            </artifactItems>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>jakarta.tck</groupId>
+                <artifactId>sigtest-maven-plugin</artifactId>
+                <version>2.3</version>
+                <executions>
+                    <execution>
+                        <id>check-jakarta-ejb-signatures</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>check</goal>
+                        </goals>
+                        <configuration>
+                            <classes>${project.build.directory}/sigtest-classes</classes>
+                            <sigfile>${project.build.directory}/sigtest/com/sun/ts/tests/signaturetest/signature-repository/jakarta.ejb.sig</sigfile>
+                            <packages>jakarta.ejb.**</packages>
+                        </configuration>
+                    </execution>
+                </executions>
             </plugin>
         </plugins>
     </build>
