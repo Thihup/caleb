@@ -1,11 +1,13 @@
 package dev.thihup.caleb.tck.arquillian;
 
+import dev.thihup.caleb.core.cdi.EjbRegistry;
 import dev.thihup.caleb.core.context.EjbInvocationContext;
 import dev.thihup.caleb.spi.NamingProvider;
 import dev.thihup.caleb.spi.TransactionProvider;
 import jakarta.annotation.Priority;
 import jakarta.enterprise.context.spi.CreationalContext;
 import jakarta.enterprise.event.Observes;
+import jakarta.enterprise.inject.spi.AfterBeanDiscovery;
 import jakarta.enterprise.inject.spi.AfterDeploymentValidation;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
@@ -25,9 +27,15 @@ import java.util.Set;
 final class TckPersistenceExtension implements Extension {
 
     private final TckPersistenceManager persistenceManager;
+    private final String moduleName;
+    private final ClassLoader classLoader;
 
-    TckPersistenceExtension(TckPersistenceManager persistenceManager) {
+    TckPersistenceExtension(TckPersistenceManager persistenceManager,
+                            String moduleName,
+                            ClassLoader classLoader) {
         this.persistenceManager = persistenceManager;
+        this.moduleName = moduleName;
+        this.classLoader = classLoader;
     }
 
     public <X> void processInjectionTarget(@Observes @Priority(Interceptor.Priority.APPLICATION + 100) ProcessInjectionTarget<X> pit) {
@@ -39,12 +47,27 @@ final class TckPersistenceExtension implements Extension {
         pit.setInjectionTarget(new PersistenceInjectionTarget<>(delegate, persistenceManager));
     }
 
+    public void afterBeanDiscovery(@Observes AfterBeanDiscovery abd) {
+        TckManagedPropertyProducer.registerBean(abd);
+    }
+
     public void afterDeploymentValidation(
             @Observes @Priority(Interceptor.Priority.APPLICATION - 100) AfterDeploymentValidation adv,
             BeanManager beanManager) {
+        EjbRegistry registry = resolveSingle(beanManager, EjbRegistry.class);
         NamingProvider namingProvider = resolveSingle(beanManager, NamingProvider.class);
         TransactionProvider transactionProvider = resolveSingle(beanManager, TransactionProvider.class);
         persistenceManager.initialize(namingProvider, transactionProvider);
+        ActiveDeployment.set(new ActiveDeployment(
+                null,
+                beanManager,
+                registry,
+                namingProvider,
+                transactionProvider,
+                moduleName,
+                classLoader,
+                persistenceManager
+        ));
     }
 
     private static <T> T resolveSingle(BeanManager beanManager, Class<T> type) {

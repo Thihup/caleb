@@ -79,7 +79,9 @@ public class CalebContainer implements DeployableContainer<CalebConfiguration> {
             SeContainer container = SeContainerInitializer.newInstance()
                     .disableDiscovery()
                     .addProperty("org.jboss.weld.proxy.ignoreFinalMethods", ".*")
-                    .addExtensions(new EjbLiteExtension(xmlDescriptor), new TckPersistenceExtension(persistenceManager))
+                    .addExtensions(
+                            new EjbLiteExtension(xmlDescriptor),
+                            new TckPersistenceExtension(persistenceManager, moduleName, classLoader))
                     .addBeanClasses(beanClasses.toArray(Class<?>[]::new))
                     .initialize();
 

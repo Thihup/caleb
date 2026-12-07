@@ -67,16 +67,17 @@ public class CalebProtocol implements Protocol<CalebProtocolConfiguration> {
         boolean activated = requestContext != null && requestContext.activate();
 
         Object testInstance = testMethodExecutor.getInstance();
+        String methodName = testMethodExecutor.getMethod() != null
+                ? testMethodExecutor.getMethod().getName()
+                : "test";
+        TckManagedPropertyProducer.setCurrentTestName(methodName);
         InvocationHolder<?> lifecycle = null;
         try {
             if (testInstance != null) {
                 invokeOptionalSetter(testInstance, "setModuleName", deployment.moduleName());
                 lifecycle = prepareAndInject(deployment, beanManager, testInstance);
                 Properties setupProps = new Properties();
-                String methodName = testMethodExecutor.getMethod() != null
-                        ? testMethodExecutor.getMethod().getName()
-                        : "test";
-                setupProps.setProperty("testName", methodName + "_from_ejbliteservlet");
+                setupProps.setProperty("testName", methodName + resolveVehicleSuffix(testInstance.getClass()));
                 setupProps.setProperty("vehicle_archive_name", deployment.moduleName());
                 invokeOptionalSetup(testInstance, setupProps);
             }
@@ -85,6 +86,7 @@ public class CalebProtocol implements Protocol<CalebProtocolConfiguration> {
         } catch (Throwable ex) {
             return TestResult.failed(ex);
         } finally {
+            TckManagedPropertyProducer.clearCurrentTestName();
             if (testInstance != null) {
                 invokeOptionalCleanup(testInstance);
             }
@@ -103,6 +105,20 @@ public class CalebProtocol implements Protocol<CalebProtocolConfiguration> {
                 }
             }
         }
+    }
+
+    private static String resolveVehicleSuffix(Class<?> testClass) {
+        String simpleName = testClass.getSimpleName();
+        if (simpleName.endsWith("EjblitejsfTest")) {
+            return "_from_ejblitejsf";
+        }
+        if (simpleName.endsWith("EjblitejspTest")) {
+            return "_from_ejblitejsp";
+        }
+        if (simpleName.endsWith("Ejbliteservlet2Test")) {
+            return "_from_ejbliteservlet2";
+        }
+        return "_from_ejbliteservlet";
     }
 
     private static RequestContextController resolveRequestContextController(BeanManager beanManager) {
