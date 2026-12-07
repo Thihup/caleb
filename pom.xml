@@ -40,6 +40,7 @@
         <module>caleb-spi</module>
         <module>caleb-core</module>
         <module>caleb-servlet</module>
+        <module>caleb-embeddable</module>
         <module>caleb-tests</module>
         <module>caleb-tests-owb</module>
         <module>examples/tomcat</module>
@@ -79,6 +80,11 @@
             <dependency>
                 <groupId>dev.thihup.caleb</groupId>
                 <artifactId>caleb-servlet</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>dev.thihup.caleb</groupId>
+                <artifactId>caleb-embeddable</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
