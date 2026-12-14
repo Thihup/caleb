@@ -33,6 +33,7 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
+          cache: 'maven'
           server-id: central
           server-username: SONATYPE_USERNAME
           server-password: SONATYPE_PASSWORD
@@ -40,7 +41,12 @@ jobs:
           gpg-passphrase: MAVEN_GPG_PASSPHRASE
 
       - name: Run Tests
-        run: mvn --no-transfer-progress verify
+        run: >-
+          mvn --no-transfer-progress verify
+          -Daether.connector.basic.threads=2
+          -Daether.transport.http.retryHandler.count=5
+          -Daether.transport.http.retryHandler.interval=5000
+          -Daether.transport.http.retryHandler.intervalMax=30000
 
       - name: Build & Sign (Dry Run)
         if: ${{ github.event.inputs.dry_run == 'true' }}

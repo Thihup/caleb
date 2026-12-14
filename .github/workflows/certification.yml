@@ -77,7 +77,6 @@ jobs:
     name: Certification TCK (JDK ${{ matrix.java }} / ${{ matrix.suite.name }})
     needs: prepare
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -252,16 +251,7 @@ jobs:
             if [ -f "${meta}/java-version.txt" ]; then
               JV=$(awk '{print $1, $2, $3}' "${meta}/java-version.txt")
               SIG=$(cat "${meta}/sigtest-summary.txt")
-              TOTALS=$(python3 -c '
-import glob, re, sys
-run = fail = err = skip = 0
-for p in glob.glob(sys.argv[1]):
-    m = re.search(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)", open(p).read())
-    if m:
-        r, f, e, s = map(int, m.groups())
-        run += r; fail += f; err += e; skip += s
-print(f"Tests run: {run}, Failures: {fail}, Errors: {err}, Skipped: {skip}")
-' "all-suites/certification-suite-jdk-${jdk}-*/*.txt")
+              TOTALS=$(python3 -c "import glob, re, sys; ms = [re.search(r'Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)', open(p).read()) for p in glob.glob(sys.argv[1])]; vals = [list(map(int, m.groups())) for m in ms if m]; r, f, e, s = [sum(x) for x in zip(*vals)] if vals else (0, 0, 1, 0); print(f'Tests run: {r}, Failures: {f}, Errors: {e}, Skipped: {s}')" "all-suites/certification-suite-jdk-${jdk}-*/*.txt")
               echo "- **${JV}**: ${TOTALS} | Signature Test (\`jakarta.ejb.sig\`): ${SIG}" >> tck-certification-summary.md
             fi
           done
