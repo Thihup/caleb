@@ -278,14 +278,8 @@ public final class EjbInterceptorChain {
                 ? new Object[]{timer}
                 : new Object[0];
         ChainedInvocationContext ctx = new ChainedInvocationContext(
-                beanInstance, callbackMethod, timer, params, contextData != null ? contextData : new HashMap<>(), steps, ic -> {
-            EjbInvocationContext.setPendingContextData(ic.getContextData());
-            try {
-                return terminalAction.invoke(ic);
-            } finally {
-                EjbInvocationContext.consumePendingContextData();
-            }
-        });
+                beanInstance, callbackMethod, timer, params, contextData != null ? contextData : new HashMap<>(), steps,
+                ic -> EjbInvocationContext.callWithPendingContextData(ic.getContextData(), () -> terminalAction.invoke(ic)));
         return ctx.proceed();
     }
 
@@ -762,12 +756,11 @@ public final class EjbInterceptorChain {
                 InterceptorStep step = steps.get(index++);
                 step.method().setAccessible(true);
                 boolean beanTimeoutInterceptor = timer != null && step.target() == target;
-                EjbInvocationContext.TimeoutDispatch previousDispatch = beanTimeoutInterceptor
-                        ? EjbInvocationContext.getTimeoutDispatch() : null;
-                if (beanTimeoutInterceptor) {
-                    EjbInvocationContext.setTimeoutDispatch(step.target(), step.method());
-                }
                 try {
+                    if (beanTimeoutInterceptor) {
+                        return EjbInvocationContext.callWithTimeoutDispatch(
+                                step.target(), step.method(), () -> step.method().invoke(step.target(), this));
+                    }
                     return step.method().invoke(step.target(), this);
                 } catch (InvocationTargetException ex) {
                     Throwable cause = ex.getCause();
@@ -780,10 +773,6 @@ public final class EjbInterceptorChain {
                     throw new EJBException(
                             cause != null ? cause.getMessage() : ex.getMessage(),
                             cause != null ? new RuntimeException(cause) : ex);
-                } finally {
-                    if (beanTimeoutInterceptor) {
-                        EjbInvocationContext.restoreTimeoutDispatch(previousDispatch);
-                    }
                 }
             }
             return terminalAction.invoke(this);

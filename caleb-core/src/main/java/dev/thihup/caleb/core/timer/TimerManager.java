@@ -479,7 +479,6 @@ public class TimerManager {
         TransactionManager tm = transactionProvider.getTransactionManager();
         boolean isBmt = descriptor.transactionManagement() == TransactionManagementType.BEAN;
         boolean startedCmtTx = false;
-        boolean pushedFrame = false;
         AutoCloseable runAsHandle = null;
         try {
             Method method = timer.getCallbackMethod();
@@ -507,7 +506,7 @@ public class TimerManager {
             }
 
             Map<String, Object> contextData = new HashMap<>();
-            EjbInvocationContext.push(new EjbInvocationContext.Frame(
+            EjbInvocationContext.Frame frame = new EjbInvocationContext.Frame(
                     descriptor,
                     instance,
                     null,
@@ -516,8 +515,7 @@ public class TimerManager {
                     contextData,
                     method,
                     true
-            ));
-            pushedFrame = true;
+            );
 
             EjbBeanDescriptor.SecurityMetadata sec = descriptor.securityMetadata();
             String runAsRole = sec != null ? sec.runAsRole() : null;
@@ -526,26 +524,24 @@ public class TimerManager {
             }
 
             method.setAccessible(true);
-            EjbInterceptorChain.invokeTimeoutWithAroundTimeout(
-                    descriptor,
-                    instance,
-                    method,
-                    timer,
-                    xmlDescriptor,
-                    beanManager,
-                    contextData,
-                    ic -> {
-                        EjbInvocationContext.setTimeoutDispatch(instance, method);
-                        try {
+            EjbInvocationContext.callWithFrame(frame, () -> {
+                EjbInterceptorChain.invokeTimeoutWithAroundTimeout(
+                        descriptor,
+                        instance,
+                        method,
+                        timer,
+                        xmlDescriptor,
+                        beanManager,
+                        contextData,
+                        ic -> EjbInvocationContext.callWithTimeoutDispatch(instance, method, () -> {
                             if (method.getParameterCount() == 1) {
                                 return method.invoke(instance, ic.getParameters()[0]);
                             }
                             return method.invoke(instance);
-                        } finally {
-                            EjbInvocationContext.clearTimeoutDispatch();
-                        }
-                    }
-            );
+                        })
+                );
+                return null;
+            });
 
             if (startedCmtTx) {
                 int status = tm.getStatus();
@@ -589,9 +585,6 @@ public class TimerManager {
                 } catch (Exception ignored) {
                     // Best-effort cleanup
                 }
-            }
-            if (pushedFrame) {
-                EjbInvocationContext.pop();
             }
             if (acquiredSingletonLock != null) {
                 acquiredSingletonLock.unlock();

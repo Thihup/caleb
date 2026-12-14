@@ -3,28 +3,30 @@ package dev.thihup.caleb.core.context;
 import dev.thihup.caleb.core.metadata.EjbBeanDescriptor;
 
 import java.lang.reflect.Method;
-import java.util.ArrayDeque;
-import java.util.Deque;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Thread-local invocation frame tracking active EJB invocations for {@code SessionContext}.
+ * Lexically scoped invocation context tracking active EJB invocations for {@code SessionContext}
+ * using {@link ScopedVal} (Java 17 backport of Java 25 {@code java.lang.ScopedValue}).
  */
 public final class EjbInvocationContext {
 
-    private static final ThreadLocal<Deque<Frame>> STACK = ThreadLocal.withInitial(ArrayDeque::new);
-    private static final ThreadLocal<Deque<Class<?>>> INVOKED_VIEW_STACK = ThreadLocal.withInitial(ArrayDeque::new);
-    private static final ThreadLocal<AtomicBoolean> PENDING_CANCEL_FLAG = new ThreadLocal<>();
-    private static final ThreadLocal<Map<String, Object>> PENDING_CONTEXT_DATA = new ThreadLocal<>();
+    private static final ScopedVal<Frame> CURRENT_FRAME = ScopedVal.newInstance();
+    private static final ScopedVal<InvokedTarget> INVOKED_TARGET = ScopedVal.newInstance();
+    private static final ScopedVal<PendingInvocation> PENDING_INVOCATION = ScopedVal.newInstance();
+    private static final ScopedVal<Boolean> CONTAINER_INJECTION = ScopedVal.newInstance();
+    private static final ScopedVal<TimeoutDispatch> TIMEOUT_DISPATCH = ScopedVal.newInstance();
 
-    private static final ThreadLocal<Boolean> CONTAINER_INJECTION = ThreadLocal.withInitial(() -> Boolean.FALSE);
-    private static final ThreadLocal<Deque<EjbBeanDescriptor>> INVOKED_DESCRIPTORS =
-            ThreadLocal.withInitial(ArrayDeque::new);
-    private static final ThreadLocal<TimeoutDispatch> TIMEOUT_DISPATCH = new ThreadLocal<>();
     private static final StackWalker STACK_WALKER =
             StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
+
+    private record InvokedTarget(Class<?> view, EjbBeanDescriptor descriptor) {
+    }
+
+    private record PendingInvocation(AtomicBoolean cancelFlag, Map<String, Object> contextData) {
+    }
 
     public record TimeoutDispatch(Object target, Method method) {
     }
@@ -32,32 +34,15 @@ public final class EjbInvocationContext {
     private EjbInvocationContext() {
     }
 
-    public static void setTimeoutDispatch(Object target, Method method) {
-        if (target == null || method == null) {
-            TIMEOUT_DISPATCH.remove();
-        } else {
-            TIMEOUT_DISPATCH.set(new TimeoutDispatch(target, method));
-        }
-    }
-
-    public static TimeoutDispatch getTimeoutDispatch() {
-        return TIMEOUT_DISPATCH.get();
-    }
-
-    public static void restoreTimeoutDispatch(TimeoutDispatch previous) {
-        if (previous == null) {
-            TIMEOUT_DISPATCH.remove();
-        } else {
-            TIMEOUT_DISPATCH.set(previous);
-        }
-    }
-
-    public static void clearTimeoutDispatch() {
-        TIMEOUT_DISPATCH.remove();
+    public static <R, X extends Throwable> R callWithTimeoutDispatch(Object target,
+                                                                     Method method,
+                                                                     ScopedVal.CallableOp<? extends R, X> op) throws X {
+        TimeoutDispatch dispatch = (target != null && method != null) ? new TimeoutDispatch(target, method) : null;
+        return ScopedVal.where(TIMEOUT_DISPATCH, dispatch).call(op);
     }
 
     public static boolean isDispatchingTimeout(Object target, Method method) {
-        TimeoutDispatch dispatch = TIMEOUT_DISPATCH.get();
+        TimeoutDispatch dispatch = TIMEOUT_DISPATCH.orElse(null);
         return dispatch != null && dispatch.target() == target && dispatch.method().equals(method);
     }
 
@@ -134,49 +119,102 @@ public final class EjbInvocationContext {
         return name.contains("$Proxy$") || name.contains("$$Owb");
     }
 
-    public static void pushInvokedDescriptor(EjbBeanDescriptor descriptor) {
-        if (descriptor != null) {
-            INVOKED_DESCRIPTORS.get().push(descriptor);
-        }
+    public static <R, X extends Throwable> R callWithView(Class<?> viewInterface,
+                                                          EjbBeanDescriptor descriptor,
+                                                          ScopedVal.CallableOp<? extends R, X> op) throws X {
+        EjbBeanDescriptor effectiveDescriptor = descriptor != null ? descriptor : currentInvokedDescriptor();
+        return ScopedVal.where(INVOKED_TARGET, new InvokedTarget(viewInterface, effectiveDescriptor)).call(op);
     }
 
-    public static void popInvokedDescriptor() {
-        Deque<EjbBeanDescriptor> stack = INVOKED_DESCRIPTORS.get();
-        if (!stack.isEmpty()) {
-            stack.pop();
+    public static <R, X extends Throwable> R callInAsyncScope(Class<?> viewInterface,
+                                                              EjbBeanDescriptor descriptor,
+                                                              AtomicBoolean cancelFlag,
+                                                              ScopedVal.CallableOp<? extends R, X> op) throws X {
+        PendingInvocation pending = cancelFlag != null ? new PendingInvocation(cancelFlag, null) : null;
+        ScopedVal.Carrier carrier = ScopedVal.where(PENDING_INVOCATION, pending);
+        if (viewInterface != null || descriptor != null) {
+            carrier = carrier.where(INVOKED_TARGET, new InvokedTarget(viewInterface, descriptor));
         }
-        if (stack.isEmpty()) {
-            INVOKED_DESCRIPTORS.remove();
-        }
+        return carrier.call(op);
     }
 
     public static EjbBeanDescriptor currentInvokedDescriptor() {
-        Deque<EjbBeanDescriptor> stack = INVOKED_DESCRIPTORS.get();
-        return stack.isEmpty() ? null : stack.peek();
+        InvokedTarget target = INVOKED_TARGET.orElse(null);
+        return target != null ? target.descriptor() : null;
+    }
+
+    public static Class<?> currentInvokedView() {
+        InvokedTarget target = INVOKED_TARGET.orElse(null);
+        return target != null ? target.view() : null;
     }
 
     public static boolean isContainerInjection() {
-        return Boolean.TRUE.equals(CONTAINER_INJECTION.get());
+        return Boolean.TRUE.equals(CONTAINER_INJECTION.orElse(Boolean.FALSE));
     }
 
-    public static void setContainerInjection(boolean active) {
-        if (active) {
-            CONTAINER_INJECTION.set(Boolean.TRUE);
-        } else {
-            CONTAINER_INJECTION.remove();
+    public static void runInContainerInjection(Runnable action) {
+        ScopedVal.where(CONTAINER_INJECTION, Boolean.TRUE).run(action);
+    }
+
+    public static <R, X extends Throwable> R callWithFrame(Frame frame,
+                                                           ScopedVal.CallableOp<? extends R, X> op) throws X {
+        return ScopedVal.where(CURRENT_FRAME, frame).call(op);
+    }
+
+    public static void runWithFrame(Frame frame, Runnable action) {
+        ScopedVal.where(CURRENT_FRAME, frame).run(action);
+    }
+
+    /**
+     * Binds {@code frame} for the duration of {@code op} while clearing any pending async
+     * cancel flag and timeout context data so nested EJB invocations do not inherit them.
+     */
+    public static <R, X extends Throwable> R callWithFrameClearingPending(
+            Frame frame, ScopedVal.CallableOp<? extends R, X> op) throws X {
+        ScopedVal.Carrier carrier = ScopedVal.where(CURRENT_FRAME, frame);
+        if (PENDING_INVOCATION.orElse(null) != null) {
+            carrier = carrier.where(PENDING_INVOCATION, null);
         }
+        return carrier.call(op);
     }
 
-    public static final class Frame {
-        private final EjbBeanDescriptor descriptor;
-        private final Object target;
-        private final Class<?> invokedBusinessInterface;
-        private final boolean asyncInvocation;
-        private final AtomicBoolean cancelCalled;
-        private final Map<String, Object> contextData;
-        private final Method invokedMethod;
-        private final boolean timeoutInvocation;
-        private final boolean lifecycleCallback;
+    public static Frame current() {
+        return CURRENT_FRAME.orElse(null);
+    }
+
+    public static AtomicBoolean pendingCancelFlag() {
+        PendingInvocation pending = PENDING_INVOCATION.orElse(null);
+        return pending != null ? pending.cancelFlag() : null;
+    }
+
+    public static Map<String, Object> pendingContextData() {
+        PendingInvocation pending = PENDING_INVOCATION.orElse(null);
+        return pending != null ? pending.contextData() : null;
+    }
+
+    public static <R, X extends Throwable> R callWithPendingContextData(
+            Map<String, Object> contextData, ScopedVal.CallableOp<? extends R, X> op) throws X {
+        PendingInvocation effective = (contextData == null || contextData.isEmpty())
+                ? null
+                : new PendingInvocation(null, contextData);
+        return ScopedVal.where(PENDING_INVOCATION, effective).call(op);
+    }
+
+    public record Frame(
+            EjbBeanDescriptor descriptor,
+            Object target,
+            Class<?> invokedBusinessInterface,
+            boolean asyncInvocation,
+            AtomicBoolean cancelCalled,
+            Map<String, Object> contextData,
+            Method invokedMethod,
+            boolean timeoutInvocation,
+            boolean lifecycleCallback) {
+
+        public Frame {
+            cancelCalled = cancelCalled != null ? cancelCalled : new AtomicBoolean(false);
+            contextData = contextData != null ? contextData : new HashMap<>();
+        }
 
         public Frame(EjbBeanDescriptor descriptor,
                      Object target,
@@ -207,139 +245,5 @@ public final class EjbInvocationContext {
                      boolean timeoutInvocation) {
             this(descriptor, target, invokedBusinessInterface, asyncInvocation, cancelCalled, contextData, invokedMethod, timeoutInvocation, false);
         }
-
-        public Frame(EjbBeanDescriptor descriptor,
-                     Object target,
-                     Class<?> invokedBusinessInterface,
-                     boolean asyncInvocation,
-                     AtomicBoolean cancelCalled,
-                     Map<String, Object> contextData,
-                     Method invokedMethod,
-                     boolean timeoutInvocation,
-                     boolean lifecycleCallback) {
-            this.descriptor = descriptor;
-            this.target = target;
-            this.invokedBusinessInterface = invokedBusinessInterface;
-            this.asyncInvocation = asyncInvocation;
-            this.cancelCalled = cancelCalled != null ? cancelCalled : new AtomicBoolean(false);
-            this.contextData = contextData != null ? contextData : new HashMap<>();
-            this.invokedMethod = invokedMethod;
-            this.timeoutInvocation = timeoutInvocation;
-            this.lifecycleCallback = lifecycleCallback;
-        }
-
-        public boolean lifecycleCallback() {
-            return lifecycleCallback;
-        }
-
-        public Method invokedMethod() {
-            return invokedMethod;
-        }
-
-        public boolean timeoutInvocation() {
-            return timeoutInvocation;
-        }
-
-        public EjbBeanDescriptor descriptor() {
-            return descriptor;
-        }
-
-        public Object target() {
-            return target;
-        }
-
-        public Class<?> invokedBusinessInterface() {
-            return invokedBusinessInterface;
-        }
-
-        public boolean asyncInvocation() {
-            return asyncInvocation;
-        }
-
-        public AtomicBoolean cancelCalled() {
-            return cancelCalled;
-        }
-
-        public Map<String, Object> contextData() {
-            return contextData;
-        }
-    }
-
-    public static void push(Frame frame) {
-        STACK.get().push(frame);
-    }
-
-    public static void pop() {
-        Deque<Frame> stack = STACK.get();
-        if (!stack.isEmpty()) {
-            stack.pop();
-        }
-        if (stack.isEmpty()) {
-            STACK.remove();
-        }
-    }
-
-    public static Frame current() {
-        Deque<Frame> stack = STACK.get();
-        Frame top = stack.peek();
-        if (top == null) {
-            STACK.remove();
-        }
-        return top;
-    }
-
-    public static void pushInvokedView(Class<?> viewInterface) {
-        INVOKED_VIEW_STACK.get().push(viewInterface);
-    }
-
-    public static void popInvokedView() {
-        Deque<Class<?>> stack = INVOKED_VIEW_STACK.get();
-        if (!stack.isEmpty()) {
-            stack.pop();
-        }
-        if (stack.isEmpty()) {
-            INVOKED_VIEW_STACK.remove();
-        }
-    }
-
-    public static Class<?> currentInvokedView() {
-        Deque<Class<?>> stack = INVOKED_VIEW_STACK.get();
-        Class<?> top = stack.peek();
-        if (top == null) {
-            INVOKED_VIEW_STACK.remove();
-        }
-        return top;
-    }
-
-    public static void setPendingCancelFlag(AtomicBoolean cancelFlag) {
-        if (cancelFlag == null) {
-            PENDING_CANCEL_FLAG.remove();
-        } else {
-            PENDING_CANCEL_FLAG.set(cancelFlag);
-        }
-    }
-
-    public static AtomicBoolean consumePendingCancelFlag() {
-        AtomicBoolean flag = PENDING_CANCEL_FLAG.get();
-        if (flag != null) {
-            PENDING_CANCEL_FLAG.remove();
-        }
-        return flag;
-    }
-
-    public static void setPendingContextData(Map<String, Object> contextData) {
-        if (contextData == null || contextData.isEmpty()) {
-            PENDING_CONTEXT_DATA.remove();
-        } else {
-            PENDING_CONTEXT_DATA.set(contextData);
-        }
-    }
-
-    public static Map<String, Object> consumePendingContextData() {
-        Map<String, Object> data = PENDING_CONTEXT_DATA.get();
-        if (data != null) {
-            PENDING_CONTEXT_DATA.remove();
-        }
-        return data;
     }
 }

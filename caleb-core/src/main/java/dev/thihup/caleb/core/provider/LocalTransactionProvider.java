@@ -331,12 +331,7 @@ public class LocalTransactionProvider implements TransactionProvider {
         }
     }
 
-    private static final class LocalUserTransaction implements UserTransaction {
-        private final LocalTransactionManager tm;
-
-        private LocalUserTransaction(LocalTransactionManager tm) {
-            this.tm = tm;
-        }
+    private record LocalUserTransaction(LocalTransactionManager tm) implements UserTransaction {
 
         @Override
         public void begin() throws jakarta.transaction.NotSupportedException {
@@ -369,12 +364,7 @@ public class LocalTransactionProvider implements TransactionProvider {
         }
     }
 
-    private static final class LocalSyncRegistry implements TransactionSynchronizationRegistry {
-        private final LocalTransactionManager tm;
-
-        private LocalSyncRegistry(LocalTransactionManager tm) {
-            this.tm = tm;
-        }
+    private record LocalSyncRegistry(LocalTransactionManager tm) implements TransactionSynchronizationRegistry {
 
         @Override
         public Object getTransactionKey() {

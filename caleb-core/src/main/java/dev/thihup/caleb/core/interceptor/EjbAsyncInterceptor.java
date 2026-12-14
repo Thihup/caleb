@@ -84,30 +84,15 @@ public class EjbAsyncInterceptor implements java.io.Serializable {
                     : null;
             boolean activated = controller != null && controller.activate();
             AutoCloseable secScope = securitySnapshot.get();
-            if (capturedView != null) {
-                EjbInvocationContext.pushInvokedView(capturedView);
-            }
-            if (capturedDescriptor != null) {
-                EjbInvocationContext.pushInvokedDescriptor(capturedDescriptor);
-            }
             try {
-                EjbInvocationContext.setPendingCancelFlag(cancelFlag);
-                try {
+                return EjbInvocationContext.callInAsyncScope(capturedView, capturedDescriptor, cancelFlag, () -> {
                     Object rawResult = ctx.proceed();
                     if (rawResult instanceof Future<?> futureResult) {
                         return futureResult.get();
                     }
                     return rawResult;
-                } finally {
-                    EjbInvocationContext.consumePendingCancelFlag();
-                }
+                });
             } finally {
-                if (capturedDescriptor != null) {
-                    EjbInvocationContext.popInvokedDescriptor();
-                }
-                if (capturedView != null) {
-                    EjbInvocationContext.popInvokedView();
-                }
                 try {
                     secScope.close();
                 } finally {
@@ -131,16 +116,10 @@ public class EjbAsyncInterceptor implements java.io.Serializable {
         return EjbInvocationContext.resolveBeanClass(candidate);
     }
 
-    private static final class CancellableFuture implements Future<Object> {
-        private final Future<Object> delegate;
-        private final AtomicBoolean cancelFlag;
-        private final AtomicBoolean started;
-
-        private CancellableFuture(Future<Object> delegate, AtomicBoolean cancelFlag, AtomicBoolean started) {
-            this.delegate = delegate;
-            this.cancelFlag = cancelFlag;
-            this.started = started;
-        }
+    private record CancellableFuture(
+            Future<Object> delegate,
+            AtomicBoolean cancelFlag,
+            AtomicBoolean started) implements Future<Object> {
 
         @Override
         public boolean cancel(boolean mayInterruptIfRunning) {

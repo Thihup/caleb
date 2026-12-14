@@ -76,13 +76,13 @@ public class EjbConcurrencyInterceptor implements java.io.Serializable {
                     + " cannot be invoked on no-interface view of " + descriptor.ejbName());
         }
 
-        AtomicBoolean cancelFlag = EjbInvocationContext.consumePendingCancelFlag();
+        AtomicBoolean cancelFlag = EjbInvocationContext.pendingCancelFlag();
         ctx.getContextData().remove("org.jboss.weld.interceptor.bindings");
-        java.util.Map<String, Object> pendingContextData = EjbInvocationContext.consumePendingContextData();
+        java.util.Map<String, Object> pendingContextData = EjbInvocationContext.pendingContextData();
         if (pendingContextData != null) {
             ctx.getContextData().putAll(pendingContextData);
         }
-        EjbInvocationContext.push(new EjbInvocationContext.Frame(
+        EjbInvocationContext.Frame frame = new EjbInvocationContext.Frame(
                 descriptor,
                 ctx.getTarget(),
                 invokedView,
@@ -90,16 +90,14 @@ public class EjbConcurrencyInterceptor implements java.io.Serializable {
                 cancelFlag,
                 ctx.getContextData(),
                 ctx.getMethod()
-        ));
-        try {
+        );
+        return EjbInvocationContext.callWithFrameClearingPending(frame, () -> {
             if (descriptor.type() == SessionBeanType.SINGLETON
                     && descriptor.concurrencyManagement() == ConcurrencyManagementType.CONTAINER) {
                 return invokeWithSingletonLock(ctx, descriptor);
             }
             return ctx.proceed();
-        } finally {
-            EjbInvocationContext.pop();
-        }
+        });
     }
 
     private Object invokeWithSingletonLock(InvocationContext ctx, EjbBeanDescriptor descriptor) throws Exception {

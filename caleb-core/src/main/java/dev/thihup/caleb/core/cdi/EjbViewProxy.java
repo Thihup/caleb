@@ -51,22 +51,15 @@ public final class EjbViewProxy {
             if (method.getDeclaringClass() == Object.class) {
                 return handleObjectMethod(proxy, method, args);
             }
-            EjbInvocationContext.pushInvokedView(viewClass);
-            if (descriptor != null) {
-                EjbInvocationContext.pushInvokedDescriptor(descriptor);
-            }
-            try {
-                Method targetMethod = resolveTargetMethod(method);
-                return targetMethod.invoke(target, args);
-            } catch (InvocationTargetException ex) {
-                Throwable cause = ex.getCause();
-                throw cause != null ? cause : ex;
-            } finally {
-                if (descriptor != null) {
-                    EjbInvocationContext.popInvokedDescriptor();
+            return EjbInvocationContext.callWithView(viewClass, descriptor, () -> {
+                try {
+                    Method targetMethod = resolveTargetMethod(method);
+                    return targetMethod.invoke(target, args);
+                } catch (InvocationTargetException ex) {
+                    Throwable cause = ex.getCause();
+                    throw cause != null ? cause : ex;
                 }
-                EjbInvocationContext.popInvokedView();
-            }
+            });
         }
 
         private Method resolveTargetMethod(Method method) throws NoSuchMethodException {

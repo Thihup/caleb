@@ -99,9 +99,7 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
     }
 
     private void injectEjbAndResources(X instance) {
-        boolean prevInjection = dev.thihup.caleb.core.context.EjbInvocationContext.isContainerInjection();
-        dev.thihup.caleb.core.context.EjbInvocationContext.setContainerInjection(true);
-        try {
+        dev.thihup.caleb.core.context.EjbInvocationContext.runInContainerInjection(() -> {
             for (Field field : ejbFields) {
                 EJB ejb = field.getAnnotation(EJB.class);
                 Object resolved = resolveEjb(ejb, field.getType(), field.getDeclaringClass(), field.getName());
@@ -132,9 +130,7 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
                 }
             }
             injectDescriptorTargets(instance);
-        } finally {
-            dev.thihup.caleb.core.context.EjbInvocationContext.setContainerInjection(prevInjection);
-        }
+        });
     }
 
     @Override
@@ -155,39 +151,39 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             }
         }
 
-        boolean prevInjection = dev.thihup.caleb.core.context.EjbInvocationContext.isContainerInjection();
-        dev.thihup.caleb.core.context.EjbInvocationContext.setContainerInjection(true);
         try {
-            for (Field field : ejbFields) {
-                EJB ejb = field.getAnnotation(EJB.class);
-                Object resolved = resolveEjb(ejb, field.getType(), field.getDeclaringClass(), field.getName());
-                bindOptionalEjbEnv(ejb, field.getType(), field.getDeclaringClass(), field.getName());
-                setField(target, field, resolved);
-            }
-            for (Method setter : ejbSetters) {
-                EJB ejb = setter.getAnnotation(EJB.class);
-                Class<?> paramType = setter.getParameterTypes()[0];
-                String propName = setterPropertyName(setter.getName());
-                Object resolved = resolveEjb(ejb, paramType, setter.getDeclaringClass(), propName);
-                bindOptionalEjbEnv(ejb, paramType, setter.getDeclaringClass(), propName);
-                invokeSetter(target, setter, resolved);
-            }
-            for (Field field : resourceFields) {
-                Resource resource = field.getAnnotation(Resource.class);
-                Object resolved = resolveResource(resource, field.getType(), field.getDeclaringClass(), field.getName());
-                if (resolved != SKIP_INJECTION) {
+            dev.thihup.caleb.core.context.EjbInvocationContext.runInContainerInjection(() -> {
+                for (Field field : ejbFields) {
+                    EJB ejb = field.getAnnotation(EJB.class);
+                    Object resolved = resolveEjb(ejb, field.getType(), field.getDeclaringClass(), field.getName());
+                    bindOptionalEjbEnv(ejb, field.getType(), field.getDeclaringClass(), field.getName());
                     setField(target, field, resolved);
                 }
-            }
-            for (Method setter : resourceSetters) {
-                Resource resource = setter.getAnnotation(Resource.class);
-                Object resolved = resolveResource(resource, setter.getParameterTypes()[0],
-                        setter.getDeclaringClass(), setterPropertyName(setter.getName()));
-                if (resolved != SKIP_INJECTION) {
+                for (Method setter : ejbSetters) {
+                    EJB ejb = setter.getAnnotation(EJB.class);
+                    Class<?> paramType = setter.getParameterTypes()[0];
+                    String propName = setterPropertyName(setter.getName());
+                    Object resolved = resolveEjb(ejb, paramType, setter.getDeclaringClass(), propName);
+                    bindOptionalEjbEnv(ejb, paramType, setter.getDeclaringClass(), propName);
                     invokeSetter(target, setter, resolved);
                 }
-            }
-            injectDescriptorTargets(target);
+                for (Field field : resourceFields) {
+                    Resource resource = field.getAnnotation(Resource.class);
+                    Object resolved = resolveResource(resource, field.getType(), field.getDeclaringClass(), field.getName());
+                    if (resolved != SKIP_INJECTION) {
+                        setField(target, field, resolved);
+                    }
+                }
+                for (Method setter : resourceSetters) {
+                    Resource resource = setter.getAnnotation(Resource.class);
+                    Object resolved = resolveResource(resource, setter.getParameterTypes()[0],
+                            setter.getDeclaringClass(), setterPropertyName(setter.getName()));
+                    if (resolved != SKIP_INJECTION) {
+                        invokeSetter(target, setter, resolved);
+                    }
+                }
+                injectDescriptorTargets(target);
+            });
         } catch (RuntimeException | Error ex) {
             if (registeredHere) {
                 building.remove(targetClass);
@@ -196,8 +192,6 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
                 }
             }
             throw ex;
-        } finally {
-            dev.thihup.caleb.core.context.EjbInvocationContext.setContainerInjection(prevInjection);
         }
 
         // Per CDI 4.0 §5.5.2, @Inject fields and initializer methods run after EE resource/@EJB injection
@@ -255,18 +249,22 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             initializeSingletonDependencies(descriptor, new HashSet<>());
         }
         boolean startedTx = beginLifecycleTxIfNeeded(descriptor, jakarta.annotation.PostConstruct.class);
-        dev.thihup.caleb.core.context.EjbInvocationContext.push(new dev.thihup.caleb.core.context.EjbInvocationContext.Frame(
-                descriptor, target, null, false, null, new HashMap<>(), null, false, true));
+        dev.thihup.caleb.core.context.EjbInvocationContext.Frame frame =
+                new dev.thihup.caleb.core.context.EjbInvocationContext.Frame(
+                        descriptor, target, null, false, null, new HashMap<>(), null, false, true);
         try {
-            dev.thihup.caleb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
-                    descriptor, target, jakarta.annotation.PostConstruct.class,
-                    registry.xmlDescriptor(), beanManager, () -> delegate.postConstruct(instance));
-            if (startedTx) {
-                completeLifecycleTx();
-            }
-            if (descriptor.type() == SessionBeanType.SINGLETON) {
-                registry.recordSingletonInitialized(descriptor);
-            }
+            dev.thihup.caleb.core.context.EjbInvocationContext.callWithFrame(frame, () -> {
+                dev.thihup.caleb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
+                        descriptor, target, jakarta.annotation.PostConstruct.class,
+                        registry.xmlDescriptor(), beanManager, () -> delegate.postConstruct(instance));
+                if (startedTx) {
+                    completeLifecycleTx();
+                }
+                if (descriptor.type() == SessionBeanType.SINGLETON) {
+                    registry.recordSingletonInitialized(descriptor);
+                }
+                return null;
+            });
         } catch (Throwable t) {
             if (startedTx) {
                 rollbackLifecycleTxQuietly();
@@ -279,7 +277,6 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             }
             throw new EJBException("Lifecycle @PostConstruct failed for " + descriptor.ejbName(), new RuntimeException(t));
         } finally {
-            dev.thihup.caleb.core.context.EjbInvocationContext.pop();
             resumeTx(suspended);
             clearInConstruction(targetClass, target);
         }
@@ -316,15 +313,19 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             initializeSingletonDependencies(descriptor, new HashSet<>());
         }
         boolean startedTx = beginLifecycleTxIfNeeded(descriptor, jakarta.annotation.PreDestroy.class);
-        dev.thihup.caleb.core.context.EjbInvocationContext.push(new dev.thihup.caleb.core.context.EjbInvocationContext.Frame(
-                descriptor, target, null, false, null, new HashMap<>(), null, false, true));
+        dev.thihup.caleb.core.context.EjbInvocationContext.Frame frame =
+                new dev.thihup.caleb.core.context.EjbInvocationContext.Frame(
+                        descriptor, target, null, false, null, new HashMap<>(), null, false, true);
         try {
-            dev.thihup.caleb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
-                    descriptor, target, jakarta.annotation.PreDestroy.class,
-                    registry.xmlDescriptor(), beanManager, () -> delegate.preDestroy(instance));
-            if (startedTx) {
-                completeLifecycleTx();
-            }
+            dev.thihup.caleb.core.context.EjbInvocationContext.callWithFrame(frame, () -> {
+                dev.thihup.caleb.core.interceptor.EjbInterceptorChain.invokeLifecycle(
+                        descriptor, target, jakarta.annotation.PreDestroy.class,
+                        registry.xmlDescriptor(), beanManager, () -> delegate.preDestroy(instance));
+                if (startedTx) {
+                    completeLifecycleTx();
+                }
+                return null;
+            });
         } catch (Throwable t) {
             if (startedTx) {
                 rollbackLifecycleTxQuietly();
@@ -337,7 +338,6 @@ public class EjbInjectionTarget<X> implements InjectionTarget<X> {
             }
             throw new EJBException("Lifecycle @PreDestroy failed for " + descriptor.ejbName(), new RuntimeException(t));
         } finally {
-            dev.thihup.caleb.core.context.EjbInvocationContext.pop();
             resumeTx(suspended);
         }
     }

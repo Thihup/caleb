@@ -51,9 +51,11 @@ public class EjbStatelessPoolInterceptor implements java.io.Serializable {
         Object target = ctx.getTarget();
         if (target == null
                 || EjbInvocationContext.isDispatchingTimeout(target, ctx.getMethod())
-                || EjbInvocationContext.isDirectSelfCall(target)
-                || StatelessInstanceManager.consumePooledDispatchTarget(target)) {
+                || EjbInvocationContext.isDirectSelfCall(target)) {
             return ctx.proceed();
+        }
+        if (StatelessInstanceManager.isPooledDispatchTarget(target)) {
+            return StatelessInstanceManager.callClearingPooledDispatchTarget(ctx::proceed);
         }
 
         Class<?> targetClass = EjbInvocationContext.resolveBeanClass(target.getClass());
@@ -67,17 +69,18 @@ public class EjbStatelessPoolInterceptor implements java.io.Serializable {
         }
 
         PooledInstance<Object> leased = statelessManager.borrow(descriptor, target, beanManager);
-        AtomicBoolean systemException = StatelessInstanceManager.pushSystemExceptionMarker();
+        AtomicBoolean systemException = new AtomicBoolean(false);
         try {
-            Object leasedTarget = leased.instance();
-            Object unwrappedTarget = EjbInvocationContext.unwrapProxyInstance(target);
-            Object unwrappedLeased = EjbInvocationContext.unwrapProxyInstance(leasedTarget);
-            if (leasedTarget == target || unwrappedLeased == unwrappedTarget) {
-                return ctx.proceed();
-            }
-            return invokeOnPooledInstance(leasedTarget, ctx.getMethod(), ctx.getParameters());
+            return StatelessInstanceManager.callWithSystemExceptionMarker(systemException, () -> {
+                Object leasedTarget = leased.instance();
+                Object unwrappedTarget = EjbInvocationContext.unwrapProxyInstance(target);
+                Object unwrappedLeased = EjbInvocationContext.unwrapProxyInstance(leasedTarget);
+                if (leasedTarget == target || unwrappedLeased == unwrappedTarget) {
+                    return ctx.proceed();
+                }
+                return invokeOnPooledInstance(leasedTarget, ctx.getMethod(), ctx.getParameters());
+            });
         } finally {
-            StatelessInstanceManager.popSystemExceptionMarker();
             if (systemException.get()) {
                 statelessManager.discard(descriptor, leased);
             } else {
@@ -87,25 +90,24 @@ public class EjbStatelessPoolInterceptor implements java.io.Serializable {
     }
 
     private static Object invokeOnPooledInstance(Object pooledInstance, Method method, Object[] args) throws Exception {
-        Object previousDispatch = StatelessInstanceManager.setPooledDispatchTarget(pooledInstance);
-        try {
-            Method resolved = resolveMethod(pooledInstance, method);
-            if (!resolved.canAccess(pooledInstance)) {
-                resolved.setAccessible(true);
+        return StatelessInstanceManager.callWithPooledDispatchTarget(pooledInstance, () -> {
+            try {
+                Method resolved = resolveMethod(pooledInstance, method);
+                if (!resolved.canAccess(pooledInstance)) {
+                    resolved.setAccessible(true);
+                }
+                return resolved.invoke(pooledInstance, args);
+            } catch (InvocationTargetException ex) {
+                Throwable cause = ex.getCause();
+                if (cause instanceof Exception e) {
+                    throw e;
+                }
+                if (cause instanceof Error err) {
+                    throw err;
+                }
+                throw new RuntimeException(cause);
             }
-            return resolved.invoke(pooledInstance, args);
-        } catch (InvocationTargetException ex) {
-            Throwable cause = ex.getCause();
-            if (cause instanceof Exception e) {
-                throw e;
-            }
-            if (cause instanceof Error err) {
-                throw err;
-            }
-            throw new RuntimeException(cause);
-        } finally {
-            StatelessInstanceManager.restorePooledDispatchTarget(previousDispatch);
-        }
+        });
     }
 
     private static Method resolveMethod(Object instance, Method method) throws NoSuchMethodException {

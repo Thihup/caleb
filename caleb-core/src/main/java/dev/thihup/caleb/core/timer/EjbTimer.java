@@ -174,16 +174,10 @@ public final class EjbTimer implements Timer {
         return new EjbTimerHandle(id);
     }
 
-    private static final class EjbTimerHandle implements TimerHandle {
+    private record EjbTimerHandle(String timerId) implements TimerHandle {
 
         @Serial
         private static final long serialVersionUID = 1L;
-
-        private final String timerId;
-
-        private EjbTimerHandle(String timerId) {
-            this.timerId = timerId;
-        }
 
         @Override
         public Timer getTimer() throws IllegalStateException, NoSuchObjectLocalException, EJBException {

@@ -2,6 +2,7 @@ package dev.thihup.caleb.core.stateless;
 
 import dev.thihup.caleb.core.cdi.EjbName;
 import dev.thihup.caleb.core.context.EjbInvocationContext;
+import dev.thihup.caleb.core.context.ScopedVal;
 import dev.thihup.caleb.core.metadata.EjbBeanDescriptor;
 import dev.thihup.caleb.spi.StatelessPoolProvider;
 import dev.thihup.caleb.spi.StatelessPoolProvider.PooledInstance;
@@ -10,9 +11,7 @@ import jakarta.enterprise.inject.Default;
 import jakarta.enterprise.inject.spi.Bean;
 import jakarta.enterprise.inject.spi.BeanManager;
 
-import java.util.ArrayDeque;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -28,9 +27,8 @@ public class StatelessInstanceManager {
     private static final Set<Object> SKIP_PRE_DESTROY =
             Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>()));
 
-    private static final ThreadLocal<Object> CURRENT_DISPATCH_TARGET = new ThreadLocal<>();
-    private static final ThreadLocal<Deque<AtomicBoolean>> SYSTEM_EXCEPTION_STACK =
-            ThreadLocal.withInitial(ArrayDeque::new);
+    private static final ScopedVal<Object> CURRENT_DISPATCH_TARGET = ScopedVal.newInstance();
+    private static final ScopedVal<AtomicBoolean> SYSTEM_EXCEPTION_MARKER = ScopedVal.newInstance();
 
     private final StatelessPoolProvider poolProvider;
     private final Set<String> seededPrimaries = ConcurrentHashMap.newKeySet();
@@ -78,33 +76,19 @@ public class StatelessInstanceManager {
      * a system exception so the pool discards the instance without calling {@code @PreDestroy}.
      */
     public static void markCurrentInvocationSystemException() {
-        Deque<AtomicBoolean> stack = SYSTEM_EXCEPTION_STACK.get();
-        AtomicBoolean top = stack.peek();
-        if (top != null) {
-            top.set(true);
-        } else {
-            SYSTEM_EXCEPTION_STACK.remove();
+        AtomicBoolean marker = SYSTEM_EXCEPTION_MARKER.orElse(null);
+        if (marker != null) {
+            marker.set(true);
         }
     }
 
-    public static AtomicBoolean pushSystemExceptionMarker() {
-        AtomicBoolean marker = new AtomicBoolean(false);
-        SYSTEM_EXCEPTION_STACK.get().push(marker);
-        return marker;
-    }
-
-    public static void popSystemExceptionMarker() {
-        Deque<AtomicBoolean> stack = SYSTEM_EXCEPTION_STACK.get();
-        if (!stack.isEmpty()) {
-            stack.pop();
-        }
-        if (stack.isEmpty()) {
-            SYSTEM_EXCEPTION_STACK.remove();
-        }
+    public static <R, X extends Throwable> R callWithSystemExceptionMarker(
+            AtomicBoolean marker, ScopedVal.CallableOp<? extends R, X> op) throws X {
+        return ScopedVal.where(SYSTEM_EXCEPTION_MARKER, marker).call(op);
     }
 
     public static boolean isPooledDispatchTarget(Object target) {
-        Object expected = CURRENT_DISPATCH_TARGET.get();
+        Object expected = CURRENT_DISPATCH_TARGET.orElse(null);
         if (expected == null || target == null) {
             return false;
         }
@@ -113,30 +97,14 @@ public class StatelessInstanceManager {
         return expected == target || unwrappedExpected == unwrappedTarget;
     }
 
-    public static boolean consumePooledDispatchTarget(Object target) {
-        if (isPooledDispatchTarget(target)) {
-            CURRENT_DISPATCH_TARGET.remove();
-            return true;
-        }
-        return false;
+    public static <R, X extends Throwable> R callWithPooledDispatchTarget(
+            Object target, ScopedVal.CallableOp<? extends R, X> op) throws X {
+        return ScopedVal.where(CURRENT_DISPATCH_TARGET, target).call(op);
     }
 
-    public static Object setPooledDispatchTarget(Object target) {
-        Object previous = CURRENT_DISPATCH_TARGET.get();
-        if (target == null) {
-            CURRENT_DISPATCH_TARGET.remove();
-        } else {
-            CURRENT_DISPATCH_TARGET.set(target);
-        }
-        return previous;
-    }
-
-    public static void restorePooledDispatchTarget(Object previous) {
-        if (previous == null) {
-            CURRENT_DISPATCH_TARGET.remove();
-        } else {
-            CURRENT_DISPATCH_TARGET.set(previous);
-        }
+    public static <R, X extends Throwable> R callClearingPooledDispatchTarget(
+            ScopedVal.CallableOp<? extends R, X> op) throws X {
+        return ScopedVal.where(CURRENT_DISPATCH_TARGET, null).call(op);
     }
 
     /**
