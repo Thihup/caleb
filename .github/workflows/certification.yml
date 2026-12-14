@@ -59,7 +59,7 @@ jobs:
             -Daether.transport.http.retryHandler.intervalMax=30000 \
             | tee sigtest.log
 
-          if grep -q "STATUS:Passed\." sigtest.log 2>/dev/null; then
+          if grep -q "0 failures in .*jakarta\.ejb\.sig" sigtest.log 2>/dev/null; then
             echo "Passed (0 failures)" > result/sigtest-summary.txt
           else
             echo "Failed" > result/sigtest-summary.txt
