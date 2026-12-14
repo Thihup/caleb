@@ -66,7 +66,7 @@ jobs:
             TAG_NAME="v${VERSION}"
           fi
 
-          FILES=(dev.thihup.caleb.spi/target/*.jar dev.thihup.caleb.core/target/*.jar dev.thihup.caleb.servlet/target/*.jar)
+          FILES=(caleb-spi/target/*.jar caleb-core/target/*.jar caleb-servlet/target/*.jar caleb-embeddable/target/*.jar)
           echo "Uploading assets to release ${TAG_NAME}: ${FILES[*]}"
 
           if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then

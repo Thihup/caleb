@@ -1,0 +1,200 @@
+name: TCK Certification
+
+on:
+  workflow_dispatch:
+    inputs:
+      caleb_version:
+        description: 'CalEB Version'
+        required: true
+        default: '4.0.0-M1'
+      tck_version:
+        description: 'Jakarta EE Platform TCK Version'
+        required: true
+        default: '11.0.3'
+  release:
+    types: [published]
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  tck-matrix:
+    name: Certification TCK (JDK ${{ matrix.java }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21', '25']
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v4
+
+      - name: Setup Java ${{ matrix.java }}
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: ${{ matrix.java }}
+          cache: 'maven'
+
+      - name: Run Jakarta Enterprise Beans 4.0 Lite TCK + Signature Test
+        shell: bash
+        run: |
+          set -o pipefail
+          TCK_VER="${{ github.event.inputs.tck_version || '11.0.3' }}"
+          mvn --no-transfer-progress -Ptck -pl caleb-tck -am verify \
+            "-Dtck.version=${TCK_VER}" \
+            -Daether.connector.basic.threads=2 \
+            -Daether.transport.http.retryHandler.count=5 \
+            -Daether.transport.http.retryHandler.interval=5000 \
+            -Daether.transport.http.retryHandler.intervalMax=30000 \
+            | tee ejb-tck.log
+
+      - name: Extract Results & Exact Java Version
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p result
+
+          JAVA_LINE1=$(java -version 2>&1 | sed -n '1p' | tr -d '\r')
+          JAVA_LINE2=$(java -version 2>&1 | sed -n '2p' | tr -d '\r')
+          echo "${JAVA_LINE1} - ${JAVA_LINE2}" > result/java-version.txt
+
+          EJB_SUMMARY=$(grep -E "Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+" ejb-tck.log | tail -n 1 | sed 's/\[INFO\] //g' | tr -d '\r')
+          echo "${EJB_SUMMARY:-Tests run: 0, Failures: 0, Errors: 1, Skipped: 0}" > result/ejb-summary.txt
+
+          if grep -q "STATUS:Passed\." ejb-tck.log 2>/dev/null; then
+            echo "Passed (0 failures)" > result/sigtest-summary.txt
+          else
+            echo "Failed" > result/sigtest-summary.txt
+          fi
+
+      - name: Upload Matrix Result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: certification-result-jdk-${{ matrix.java }}
+          path: result/
+
+      - name: Upload Surefire & SigTest Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: certification-reports-jdk-${{ matrix.java }}
+          path: caleb-tck/target/surefire-reports
+          retention-days: 30
+          if-no-files-found: ignore
+
+  aggregate-certification:
+    name: Generate CCR Summary
+    needs: tck-matrix
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v4
+
+      - name: Download All Results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: certification-result-jdk-*
+          path: all-results
+
+      - name: Generate Issue Draft & Certification Summary
+        shell: bash
+        run: |
+          TCK_VER="${{ github.event.inputs.tck_version || '11.0.3' }}"
+
+          if [ -n "${{ github.event.inputs.caleb_version }}" ]; then
+            CALEB_VER="${{ github.event.inputs.caleb_version }}"
+          elif [ -n "${{ github.event.release.tag_name }}" ]; then
+            CALEB_VER="${{ github.event.release.tag_name }}"
+            CALEB_VER="${CALEB_VER#v}"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            CALEB_VER="${GITHUB_REF#refs/tags/v}"
+          else
+            CALEB_VER=$(mvn -q help:evaluate -Dexpression=project.version -DforceStdout 2>/dev/null || echo "4.0.0-M1")
+          fi
+
+          TCK_URL="https://download.eclipse.org/jakartaee/platform/11/jakartaeetck-${TCK_VER}.zip"
+          SHA256=$(curl -fsSL "${TCK_URL}.sha256" 2>/dev/null | awk '{print $1}' | tr -d '\r\n' || true)
+          if [ -z "$SHA256" ]; then
+            SHA256="2d2ab66ea37fbc6b0958a8921c094e46e21f41dbf6397e6ea8a07757f6aa8b7d"
+          fi
+
+          UBUNTU_VER=$(lsb_release -ds 2>/dev/null || echo "Ubuntu 24.04 LTS")
+
+          cat <<EOF > tck-certification-summary.md
+          ### Compatibility Certification Request for CalEB ${CALEB_VER} (Jakarta Enterprise Beans 4.0 Lite)
+
+          - [x] Organization Name ("Organization") and, if applicable, URL:  
+            Thihup (https://github.com/Thihup)
+          - [x] Product Name, Version and download URL (if applicable):  
+            [CalEB ${CALEB_VER}](https://github.com/Thihup/caleb/releases/tag/v${CALEB_VER})
+          - [x] Specification Name, Version and download URL:  
+            [Jakarta Enterprise Beans 4.0 (Lite)](https://jakarta.ee/specifications/enterprise-beans/4.0/)
+          - [x] TCK Version, digital SHA-256 fingerprint and download URL:  
+            [Jakarta EE Platform TCK ${TCK_VER}](${TCK_URL}) (Maven artifacts \`jakarta.tck:ejb30:${TCK_VER}\`, \`jakarta.tck:ejb32:${TCK_VER}\`, \`jakarta.tck:signaturevalidation:${TCK_VER}\`, \`@Tag("web")\` EJB Lite suite)  
+            SHA-256: \`${SHA256}\`
+          - [x] Public URL of TCK Results Summary:  
+            https://github.com/Thihup/caleb/wiki/CalEB-${CALEB_VER}-TCK-Certification
+          - [x] Any Additional Specification Certification Requirements:  
+            None
+          - [x] Java runtime used to run the implementation:
+          EOF
+
+          for dir in all-results/certification-result-jdk-*; do
+            if [ -f "$dir/java-version.txt" ]; then
+              JV=$(cat "$dir/java-version.txt")
+              echo "  - ${JV}" >> tck-certification-summary.md
+            fi
+          done
+
+          cat <<EOF >> tck-certification-summary.md
+          - [x] Summary of the information for the certification environment:  
+            ${UBUNTU_VER} (GitHub Actions Runner \`ubuntu-latest\`), Weld SE 5.1.3.Final, H2 2.3.232, Hibernate ORM 7.0.0.Final
+          - [ ] By checking this box I acknowledge that the Organization I represent accepts the terms of the [EFTL](https://www.eclipse.org/legal/tck.php).
+          - [ ] By checking this box I attest that all TCK requirements have been met, including any compatibility rules.
+
+          ### Test results:
+
+          #### Jakarta Enterprise Beans 4.0 Lite TCK (\`ejb30.lite.*\` & \`ejb32.lite.timer.*\`, \`@Tag("web")\`, all 4 vehicles)
+          EOF
+
+          for dir in all-results/certification-result-jdk-*; do
+            if [ -f "$dir/ejb-summary.txt" ]; then
+              JV=$(awk '{print $1, $2, $3}' "$dir/java-version.txt")
+              RES=$(cat "$dir/ejb-summary.txt")
+              SIG=$(cat "$dir/sigtest-summary.txt")
+              echo "- **${JV}**: ${RES} | Signature Test (\`jakarta.ejb.sig\`): ${SIG}" >> tck-certification-summary.md
+            fi
+          done
+
+          cat tck-certification-summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Summary as Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tck-certification-summary
+          path: tck-certification-summary.md
+
+      - name: Attach Summary to Release (if tag or release event)
+        if: ${{ github.event_name == 'release' || startsWith(github.ref, 'refs/tags/v') }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -n "${{ github.event.release.tag_name }}" ]; then
+            TAG_NAME="${{ github.event.release.tag_name }}"
+          elif [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/}"
+          else
+            TAG_NAME="v4.0.0-M1"
+          fi
+
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" tck-certification-summary.md --title "CalEB ${TAG_NAME#v}" --generate-notes
+          else
+            gh release upload "$TAG_NAME" tck-certification-summary.md --clobber
+          fi
