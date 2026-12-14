@@ -21,10 +21,10 @@ permissions:
   contents: write
 
 jobs:
-  tck-matrix:
-    name: Certification TCK (JDK ${{ matrix.java }})
+  prepare:
+    name: Prepare Certification Cache (JDK ${{ matrix.java }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -34,73 +34,156 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup Java ${{ matrix.java }}
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: ${{ matrix.java }}
           cache: 'maven'
 
-      - name: Run Jakarta Enterprise Beans 4.0 Lite TCK + Signature Test
+      - name: Resolve Plugins & Run Signature Test
         shell: bash
         run: |
           set -o pipefail
           TCK_VER="${{ github.event.inputs.tck_version || '11.0.3' }}"
-          mvn --no-transfer-progress -Ptck -pl caleb-tck -am verify \
-            "-Dtck.version=${TCK_VER}" \
-            -Daether.connector.basic.threads=2 \
-            -Daether.transport.http.retryHandler.count=5 \
-            -Daether.transport.http.retryHandler.interval=5000 \
-            -Daether.transport.http.retryHandler.intervalMax=30000 \
-            | tee ejb-tck.log
-
-      - name: Extract Results & Exact Java Version
-        if: always()
-        shell: bash
-        run: |
           mkdir -p result
 
           JAVA_LINE1=$(java -version 2>&1 | sed -n '1p' | tr -d '\r')
           JAVA_LINE2=$(java -version 2>&1 | sed -n '2p' | tr -d '\r')
           echo "${JAVA_LINE1} - ${JAVA_LINE2}" > result/java-version.txt
 
-          EJB_SUMMARY=$(grep -E "Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+" ejb-tck.log | tail -n 1 | sed 's/\[INFO\] //g' | tr -d '\r')
-          echo "${EJB_SUMMARY:-Tests run: 0, Failures: 0, Errors: 1, Skipped: 0}" > result/ejb-summary.txt
+          mvn --no-transfer-progress -Ptck -pl caleb-tck -am verify -DskipTests \
+            "-Dtck.version=${TCK_VER}" \
+            -Daether.connector.basic.threads=2 \
+            -Daether.transport.http.retryHandler.count=5 \
+            -Daether.transport.http.retryHandler.interval=5000 \
+            -Daether.transport.http.retryHandler.intervalMax=30000 \
+            | tee sigtest.log
 
-          if grep -q "STATUS:Passed\." ejb-tck.log 2>/dev/null; then
+          if grep -q "STATUS:Passed\." sigtest.log 2>/dev/null; then
             echo "Passed (0 failures)" > result/sigtest-summary.txt
           else
             echo "Failed" > result/sigtest-summary.txt
+            exit 1
           fi
 
-      - name: Upload Matrix Result
+      - name: Upload JDK & SigTest Metadata
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: certification-result-jdk-${{ matrix.java }}
+          name: certification-meta-jdk-${{ matrix.java }}
           path: result/
 
-      - name: Upload Surefire & SigTest Reports
+  tck-matrix:
+    name: Certification TCK (JDK ${{ matrix.java }} / ${{ matrix.suite.name }})
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        java: ['17', '21', '25']
+        suite:
+          - name: ejb30-lite-core
+            test: >-
+              com.sun.ts.tests.ejb30.lite.appexception.**.*Test,
+              com.sun.ts.tests.ejb30.lite.async.**.*Test,
+              com.sun.ts.tests.ejb30.lite.basic.**.*Test,
+              com.sun.ts.tests.ejb30.lite.ejbcontext.**.*Test,
+              com.sun.ts.tests.ejb30.lite.enventry.**.*Test,
+              com.sun.ts.tests.ejb30.lite.interceptor.**.*Test,
+              com.sun.ts.tests.ejb30.lite.lookup.**.*Test,
+              com.sun.ts.tests.ejb30.lite.naming.**.*Test,
+              com.sun.ts.tests.ejb30.lite.nointerface.**.*Test,
+              com.sun.ts.tests.ejb30.lite.packaging.**.*Test,
+              com.sun.ts.tests.ejb30.lite.tx.**.*Test,
+              com.sun.ts.tests.ejb30.lite.view.**.*Test,
+              com.sun.ts.tests.ejb30.lite.xmloverride.**.*Test
+          - name: ejb30-lite-singleton
+            test: com.sun.ts.tests.ejb30.lite.singleton.**.*Test
+          - name: ejb30-lite-stateful-concurrency
+            test: com.sun.ts.tests.ejb30.lite.stateful.concurrency.**.*Test
+          - name: ejb30-lite-stateful-timeout
+            test: com.sun.ts.tests.ejb30.lite.stateful.timeout.**.*EjblitejspTest
+          - name: ejb32-lite-timer-basic
+            test: >-
+              com.sun.ts.tests.ejb32.lite.timer.basic.**.*Test,
+              com.sun.ts.tests.ejb32.lite.timer.interceptor.**.*Test,
+              com.sun.ts.tests.ejb32.lite.timer.service.**.*Test,
+              com.sun.ts.tests.ejb32.lite.timer.timerconfig.**.*Test
+          - name: ejb32-lite-timer-schedule
+            test: com.sun.ts.tests.ejb32.lite.timer.schedule.**.*Test
+    steps:
+      - name: Checkout Sources
+        uses: actions/checkout@v4
+
+      - name: Setup Java ${{ matrix.java }}
+        uses: actions/setup-java@v5
+        with:
+          distribution: 'temurin'
+          java-version: ${{ matrix.java }}
+          cache: 'maven'
+
+      - name: Run EJB 4.0 Lite TCK (${{ matrix.suite.name }})
+        shell: bash
+        env:
+          TEST_PATTERN: ${{ matrix.suite.test }}
+        run: |
+          set -o pipefail
+          TCK_VER="${{ github.event.inputs.tck_version || '11.0.3' }}"
+          PATTERN="$(echo "$TEST_PATTERN" | tr -d ' \n')"
+          mvn --no-transfer-progress -Ptck -pl caleb-tck -am test \
+            "-Dtck.version=${TCK_VER}" \
+            "-Dtest=${PATTERN}" \
+            "-Dsurefire.failIfNoSpecifiedTests=false" \
+            -Daether.connector.basic.threads=2 \
+            -Daether.transport.http.retryHandler.count=5 \
+            -Daether.transport.http.retryHandler.interval=5000 \
+            -Daether.transport.http.retryHandler.intervalMax=30000 \
+            | tee ejb-tck.log
+
+      - name: Extract Suite Counts
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p result
+          SUMMARY=$(grep -E "Tests run: [0-9]+, Failures: [0-9]+, Errors: [0-9]+, Skipped: [0-9]+" ejb-tck.log | tail -n 1 | sed 's/\[INFO\] //g' | tr -d '\r')
+          echo "${SUMMARY:-Tests run: 0, Failures: 0, Errors: 1, Skipped: 0}" > "result/${{ matrix.suite.name }}.txt"
+
+      - name: Upload Suite Result
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: certification-reports-jdk-${{ matrix.java }}
+          name: certification-suite-jdk-${{ matrix.java }}-${{ matrix.suite.name }}
+          path: result/
+
+      - name: Upload Surefire Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: certification-reports-jdk-${{ matrix.java }}-${{ matrix.suite.name }}
           path: caleb-tck/target/surefire-reports
           retention-days: 30
           if-no-files-found: ignore
 
   aggregate-certification:
     name: Generate CCR Summary
-    needs: tck-matrix
+    needs: [prepare, tck-matrix]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Sources
         uses: actions/checkout@v4
 
-      - name: Download All Results
+      - name: Download Metadata Results
         uses: actions/download-artifact@v4
         with:
-          pattern: certification-result-jdk-*
-          path: all-results
+          pattern: certification-meta-jdk-*
+          path: all-meta
+
+      - name: Download Suite Results
+        uses: actions/download-artifact@v4
+        with:
+          pattern: certification-suite-jdk-*
+          path: all-suites
 
       - name: Generate Issue Draft & Certification Summary
         shell: bash
@@ -145,9 +228,10 @@ jobs:
           - [x] Java runtime used to run the implementation:
           EOF
 
-          for dir in all-results/certification-result-jdk-*; do
-            if [ -f "$dir/java-version.txt" ]; then
-              JV=$(cat "$dir/java-version.txt")
+          for jdk in 17 21 25; do
+            meta="all-meta/certification-meta-jdk-${jdk}"
+            if [ -f "${meta}/java-version.txt" ]; then
+              JV=$(cat "${meta}/java-version.txt")
               echo "  - ${JV}" >> tck-certification-summary.md
             fi
           done
@@ -163,12 +247,22 @@ jobs:
           #### Jakarta Enterprise Beans 4.0 Lite TCK (\`ejb30.lite.*\` & \`ejb32.lite.timer.*\`, \`@Tag("web")\`, all 4 vehicles)
           EOF
 
-          for dir in all-results/certification-result-jdk-*; do
-            if [ -f "$dir/ejb-summary.txt" ]; then
-              JV=$(awk '{print $1, $2, $3}' "$dir/java-version.txt")
-              RES=$(cat "$dir/ejb-summary.txt")
-              SIG=$(cat "$dir/sigtest-summary.txt")
-              echo "- **${JV}**: ${RES} | Signature Test (\`jakarta.ejb.sig\`): ${SIG}" >> tck-certification-summary.md
+          for jdk in 17 21 25; do
+            meta="all-meta/certification-meta-jdk-${jdk}"
+            if [ -f "${meta}/java-version.txt" ]; then
+              JV=$(awk '{print $1, $2, $3}' "${meta}/java-version.txt")
+              SIG=$(cat "${meta}/sigtest-summary.txt")
+              TOTALS=$(python3 -c '
+import glob, re, sys
+run = fail = err = skip = 0
+for p in glob.glob(sys.argv[1]):
+    m = re.search(r"Tests run: (\d+), Failures: (\d+), Errors: (\d+), Skipped: (\d+)", open(p).read())
+    if m:
+        r, f, e, s = map(int, m.groups())
+        run += r; fail += f; err += e; skip += s
+print(f"Tests run: {run}, Failures: {fail}, Errors: {err}, Skipped: {skip}")
+' "all-suites/certification-suite-jdk-${jdk}-*/*.txt")
+              echo "- **${JV}**: ${TOTALS} | Signature Test (\`jakarta.ejb.sig\`): ${SIG}" >> tck-certification-summary.md
             fi
           done
 
