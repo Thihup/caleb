@@ -23,14 +23,14 @@ Drop it into **Apache Tomcat**, **Eclipse Jetty 12**, **Piranha**, **Undertow**,
     <dependency>
         <groupId>dev.thihup.caleb</groupId>
         <artifactId>caleb-core</artifactId>
-        <version>4.0.0-SNAPSHOT</version>
+        <version>4.0.0-M1</version>
     </dependency>
 
     <!-- Optional: bridges HttpServletRequest security & WEB-INF/ejb-jar.xml -->
     <dependency>
         <groupId>dev.thihup.caleb</groupId>
         <artifactId>caleb-servlet</artifactId>
-        <version>4.0.0-SNAPSHOT</version>
+        <version>4.0.0-M1</version>
     </dependency>
 </dependencies>
 ```
